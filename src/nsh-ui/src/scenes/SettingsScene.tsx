@@ -920,7 +920,7 @@ export const SETTINGS_PAGE_GROUPS: readonly SettingsPageGroup[] = [
         labelKey: "settings.page.webSearch",
         descriptionKey: "settings.page.webSearchDesc",
         icon: "globe",
-        keywords: ["web search", "exa", "tavily", "deepseek", "keenable", "provider", "api key", "网页搜索", "联网", "搜索引擎"],
+        keywords: ["web search", "exa", "parallel", "octen", "tavily", "deepseek", "keenable", "provider", "api key", "网页搜索", "联网", "搜索引擎"],
         anchors: [],
       },
       {
@@ -1370,6 +1370,14 @@ const WEB_SEARCH_PROVIDER_KEYS: Record<
   tavily: {
     labelKey: "settings.webSearch.providerTavily",
     hintKey: "settings.webSearch.providerTavilyHint",
+  },
+  parallel: {
+    labelKey: "settings.webSearch.providerParallel",
+    hintKey: "settings.webSearch.providerParallelHint",
+  },
+  octen: {
+    labelKey: "settings.webSearch.providerOcten",
+    hintKey: "settings.webSearch.providerOctenHint",
   },
   deepseek: {
     labelKey: "settings.webSearch.providerDeepseek",
@@ -3168,11 +3176,17 @@ function DraftRow(props: {
 function WebSearchSection() {
   useDeviceScopedLoad("web-search", ensureWebSearch, () => void loadWebSearch());
   const providerId = (): string => selectedProvider();
+  const secretDraft = signal("");
+  const credentialScope = computed(() => JSON.stringify([deviceContext(), providerId(), credentialIdFor(providerId())]));
+  effect(() => {
+    credentialScope();
+    secretDraft.set("");
+  });
   const providerEntry = () => providerOf(providerId());
   const providerMeta = (id: string) =>
     WEB_SEARCH_PROVIDER_KEYS[id as WebSearchProviderId] ?? null;
   const keyedProvider = (): boolean =>
-    ["exa_search_api", "tavily", "deepseek", "keenable"].includes(providerId());
+    Boolean(providerEntry()?.needsCredential || providerEntry()?.credentialOptional);
   const isHttp = (): boolean => providerId() === "openbitfun_search_http";
   const http = () => httpProvider();
   const credentialLine = (): string => {
@@ -3288,7 +3302,7 @@ function WebSearchSection() {
               </If>
             </View>
           </If>
-          <If when={providerEntry()?.needsCredential === true || providerEntry()?.credentialOptional === true}>
+          <If when={keyedProvider()}>
             <View
               style={{
                 position: "relative",
@@ -3332,19 +3346,19 @@ function WebSearchSection() {
                   size="sm"
                   leadingIcon="key"
                   masked
-                  value={drafts()["search-secret"] ?? ""}
+                  value={secretDraft()}
                   placeholder={tr("settings.webSearch.pasteKey")}
                   accessibilityLabel="search-secret"
                   style={{ flex: 1, minWidth: 0 }}
-                  onChange={val => drafts.update(current => ({ ...current, "search-secret": val }))}
-                  onSubmit={() => void saveSearchCredential(drafts()["search-secret"] ?? "")}
+                  onChange={val => secretDraft.set(val)}
+                  onSubmit={() => void saveSearchCredential(secretDraft())}
                 />
                 <Button
                   label={tr("settings.field.saveShort")}
-                  variant={(drafts()["search-secret"] ?? "").trim().length > 0 ? "primary" : "secondary"}
+                  variant={secretDraft().trim().length > 0 ? "primary" : "secondary"}
                   size="sm"
                   accessibilityLabel="search-save-key"
-                  onPress={() => void saveSearchCredential(drafts()["search-secret"] ?? "")}
+                  onPress={() => void saveSearchCredential(secretDraft())}
                 />
                 <IconButton
                   icon="trash"

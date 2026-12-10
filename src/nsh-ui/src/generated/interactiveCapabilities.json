@@ -1,5 +1,5 @@
 {
-  "digest": "d80601a6faf98eacd1a5136ab0ec4d12829845ad4d90e72f61a75f4740c33af6",
+  "digest": "437f2f8f5dfaa71d5159d4a2add6514cc9929b0b36edcb405b69b29017d87553",
   "capabilities": [
     {
       "id": "feature.home-search",
@@ -4696,8 +4696,8 @@
       "kind": "setting",
       "titleZh": "网页搜索",
       "titleEn": "Web Search",
-      "summaryZh": "为智能体的 WebSearch 工具选择运行时搜索服务（开箱即用的“Exa MCP（免费）”、Exa Search API、Tavily Search API、DeepSeek Search API、Keenable Search API 或自定义 HTTP 服务），并在当前执行主机加密管理搜索凭据。",
-      "summaryEn": "Choose the runtime search provider backing the agent WebSearch tool—from zero-setup Exa MCP (free) to Exa Search API, Tavily Search API, DeepSeek Search API, Keenable Search API, or Custom HTTP service—with host-encrypted credential storage.",
+      "summaryZh": "为智能体的 WebSearch 工具选择运行时搜索服务（开箱即用的“Exa MCP（免费）”、Exa Search API、Tavily Search API、Parallel Search API、Octen Web Search、DeepSeek Search API、Keenable Search API 或自定义 HTTP 服务），并在当前执行主机加密管理搜索凭据。",
+      "summaryEn": "Choose the runtime search provider backing the agent WebSearch tool—from zero-setup Exa MCP (free) to Exa Search API, Tavily Search API, Parallel Search API, Octen Web Search, DeepSeek Search API, Keenable Search API, or Custom HTTP service—with host-encrypted credential storage.",
       "searchTerms": [
         "setting.tools.web-search",
         "网页搜索",
@@ -4708,6 +4708,8 @@
         "联网搜索",
         "Exa",
         "Tavily",
+        "Parallel",
+        "Octen",
         "DeepSeek",
         "Keenable",
         "搜索服务",
@@ -4719,15 +4721,15 @@
         "API key",
         "custom search endpoint",
         "默认内置“Exa MCP（免费）”，免填 API Key 即可让智能体联网查阅最新文档与报错",
-        "支持切换 Exa Search API、Tavily Search API、DeepSeek Search API 与 Keenable Search API（免密钥可用，填密钥提升限额）",
+        "支持切换 Exa Search API、Tavily Search API、Parallel Search API、Octen Web Search、DeepSeek Search API 与 Keenable Search API（免密钥可用，填密钥提升限额）",
         "选择“自定义 HTTP 服务”即可查看并复制 OpenBitFun Search HTTP Protocol v1 规范，对接企业内网搜索网关",
         "API Key 与 Secret 仅在当前执行主机的凭据库中加密存储，不会随普通配置明文同步",
         "Works out of the box with Exa MCP (free)—agents can look up fresh docs and release notes with zero API key setup",
-        "Switch anytime to Exa Search API, Tavily Search API, DeepSeek Search API, or Keenable Search API (works keyless; adding a key raises rate limits)",
+        "Switch anytime to Exa Search API, Tavily Search API, Parallel Search API, Octen Web Search, DeepSeek Search API, or Keenable Search API (works keyless; adding a key raises rate limits)",
         "Select Custom HTTP service to copy the OpenBitFun Search HTTP Protocol v1 spec for internal search gateways",
         "API keys and secrets are encrypted in the current execution host vault rather than stored in plain config files",
-        "在 Exa MCP（免费）、Exa Search API、Tavily、DeepSeek、Keenable 与自定义 HTTP 服务间选择搜索服务",
-        "Choose Exa MCP (free), Exa Search API, Tavily, DeepSeek, Keenable, or Custom HTTP service",
+        "在 Exa MCP（免费）、Exa Search API、Tavily、Parallel、Octen、DeepSeek、Keenable 与自定义 HTTP 服务间选择搜索服务",
+        "Choose Exa MCP (free), Exa Search API, Tavily, Parallel, Octen, DeepSeek, Keenable, or Custom HTTP service",
         "查看当前执行主机的搜索凭据状态，并加密保存、替换或清除 API Key / Secret",
         "Inspect search credential status on the current execution host and save, replace, or clear API keys",
         "为 OpenBitFun Search HTTP Protocol 配置请求端点、鉴权方式与安全受限 Header 名",
@@ -4746,8 +4748,8 @@
       "items": [
         {
           "id": "provider",
-          "titleZh": "在 Exa MCP（免费）、Exa Search API、Tavily、DeepSeek、Keenable 与自定义 HTTP 服务间选择搜索服务",
-          "titleEn": "Choose Exa MCP (free), Exa Search API, Tavily, DeepSeek, Keenable, or Custom HTTP service"
+          "titleZh": "在 Exa MCP（免费）、Exa Search API、Tavily、Parallel、Octen、DeepSeek、Keenable 与自定义 HTTP 服务间选择搜索服务",
+          "titleEn": "Choose Exa MCP (free), Exa Search API, Tavily, Parallel, Octen, DeepSeek, Keenable, or Custom HTTP service"
         },
         {
           "id": "device-credential",

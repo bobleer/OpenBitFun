@@ -1823,6 +1823,8 @@ impl Default for WebSearchConfig {
 pub struct WebSearchProviderConfigs {
     pub exa_search_api: WebSearchCredentialProviderConfig,
     pub tavily: WebSearchCredentialProviderConfig,
+    pub parallel: WebSearchCredentialProviderConfig,
+    pub octen: WebSearchCredentialProviderConfig,
     pub deepseek: WebSearchCredentialProviderConfig,
     pub keenable: WebSearchCredentialProviderConfig,
     pub openbitfun_search_http: OpenBitFunSearchHttpConfig,
@@ -1839,6 +1841,14 @@ impl Default for WebSearchProviderConfigs {
             },
             tavily: WebSearchCredentialProviderConfig {
                 credential_id: default_tavily_credential_id(),
+                unknown: serde_json::Map::new(),
+            },
+            parallel: WebSearchCredentialProviderConfig {
+                credential_id: "parallel-search-api".to_string(),
+                unknown: serde_json::Map::new(),
+            },
+            octen: WebSearchCredentialProviderConfig {
+                credential_id: "octen-search-api".to_string(),
                 unknown: serde_json::Map::new(),
             },
             deepseek: WebSearchCredentialProviderConfig {
@@ -5354,6 +5364,11 @@ mod tests {
             config.providers.deepseek.credential_id,
             "deepseek-search-api"
         );
+        assert_eq!(
+            config.providers.parallel.credential_id,
+            "parallel-search-api"
+        );
+        assert_eq!(config.providers.octen.credential_id, "octen-search-api");
         let round_trip = serde_json::to_value(&config).unwrap();
         assert_eq!(round_trip["provider"], legacy["provider"]);
         assert_eq!(

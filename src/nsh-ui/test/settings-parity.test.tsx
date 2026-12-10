@@ -245,6 +245,27 @@ test("desktop control lists the device's own permissions and asks for one there;
   expect(app.shows("computer-use-accessibility")).toBe(false);
 });
 
+test("Parallel and Octen keys follow the selected fleet device and provider", async () => {
+  const { app, host } = await openFleetSettings();
+  await app.press("settings-scope-chip");
+  await app.press("settings-scope-device-dev-b");
+  await app.press("nav-settings-page-web-search");
+  for (const provider of ["parallel", "octen"]) {
+    await app.press("search-provider-select");
+    await app.press(`search-provider-${provider}`);
+    await app.type("search-secret", `key-${provider}`);
+    await app.press("search-save-key");
+    expect(host.fleetCalls).toContainEqual({
+      target: "dev-b", command: "save_web_search_credential",
+      args: { request: { provider, secret: `key-${provider}` } },
+    });
+    await app.press("search-clear-key");
+    expect(host.fleetCalls).toContainEqual({
+      target: "dev-b", command: "clear_web_search_credential", args: { request: { provider } },
+    });
+  }
+});
+
 test("custom HTTP search shows and copies the full protocol while configuring a fleet device", async () => {
   const { app, host } = await openFleetSettings();
   await app.press("nav-settings-page-web-search");

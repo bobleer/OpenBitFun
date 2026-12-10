@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "d80601a6faf98eacd1a5136ab0ec4d12829845ad4d90e72f61a75f4740c33af6",
+  "catalogDigest": "437f2f8f5dfaa71d5159d4a2add6514cc9929b0b36edcb405b69b29017d87553",
   "commandCount": 736,
   "coverage": {
     "commandCount": 736,
@@ -385,7 +385,7 @@
       "visibility": "implementation",
       "rustPath": "api::settings_mutation_api::ai_model_upsert",
       "sourceFile": "src/apps/desktop/src/api/settings_mutation_api.rs",
-      "signature": "fn ai_model_upsert( app: HostHandle, request: AiModelUpsertCommandRequest, ) -> Result<Value, String>",
+      "signature": "fn ai_model_upsert( app: HostHandle, state: State<'_, AppState>, request: AiModelUpsertCommandRequest, ) -> Result<Value, String>",
       "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {
@@ -11190,7 +11190,7 @@
       "visibility": "documented",
       "rustPath": "api::settings_mutation_api::update_ai_model_provider",
       "sourceFile": "src/apps/desktop/src/api/settings_mutation_api.rs",
-      "signature": "fn update_ai_model_provider( app: HostHandle, request: ProviderChange, ) -> Result<Value, String>",
+      "signature": "fn update_ai_model_provider( app: HostHandle, state: State<'_, AppState>, request: ProviderChange, ) -> Result<Value, String>",
       "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {

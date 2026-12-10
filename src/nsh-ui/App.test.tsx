@@ -3524,7 +3524,9 @@ test("web search picks a provider, keeps the document, and the key goes to the v
     "deepseek",
     "exa_search_api",
     "keenable",
+    "octen",
     "openbitfun_search_http",
+    "parallel",
     "tavily",
   ]);
 

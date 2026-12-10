@@ -594,6 +594,8 @@ const WEB_SEARCH_PROVIDER_LABEL_KEYS: Readonly<Record<string, MessageKey>> = {
   "exa search api": "settings.webSearch.providerExaApi",
   exa_search_api: "settings.webSearch.providerExaApi",
   tavily: "settings.webSearch.providerTavily",
+  parallel: "settings.webSearch.providerParallel",
+  octen: "settings.webSearch.providerOcten",
   deepseek: "settings.webSearch.providerDeepseek",
   keenable: "settings.webSearch.providerKeenable",
   "your own http service": "settings.webSearch.providerHttp",
