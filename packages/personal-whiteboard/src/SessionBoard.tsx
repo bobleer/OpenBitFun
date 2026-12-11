@@ -83,7 +83,10 @@ function SessionEditor({ scene, lang, libraryIO }: { scene: Scene | null; lang: 
         editor = api;
         setApi(api);
       }}
-      onLinkOpen={(_el, event) => event.preventDefault()}
+      onLinkOpen={(el, event) => {
+        event.preventDefault();
+        if (el.link) post("openLink", { url: el.link });
+      }}
       onChange={(elements, state, files) => {
         if (state.isLoading) return;
         const version = getSceneVersion(elements);

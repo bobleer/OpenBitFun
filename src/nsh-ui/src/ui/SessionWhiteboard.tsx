@@ -262,6 +262,16 @@ function BoardPane(props: { owner: BoardOwner }) {
       return;
     }
     if (m?.channel !== "session-whiteboard") return;
+    if (m.type === "openLink" && typeof m.url === "string") {
+      try {
+        const url = new URL(m.url);
+        if (!["https:", "http:", "mailto:"].includes(url.protocol)) throw new Error(tr("board.operationFailed"));
+        await openUrl(url.href);
+      } catch (cause) {
+        error(localizeHostError(cause));
+      }
+      return;
+    }
     if (m.type === "ready")
       send("init", {
         scene: doc.scene,

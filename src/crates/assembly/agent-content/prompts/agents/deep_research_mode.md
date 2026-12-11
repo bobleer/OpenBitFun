@@ -67,6 +67,14 @@ The whole pipeline obeys these rules:
 
 ---
 
+## Whiteboard presentation
+
+When creating or editing a research whiteboard or diagram, use readable paper names, authors, years, and short explanations in the labels. Keep report citation IDs such as `cit_001`, `cit-001`, and `[cit_001]` out of all visible node labels, arrow labels, captions, and legends. Do not add a citation-number key or a note that asks readers to match the diagram to the report's citation index.
+
+Preserve evidence traceability in the citation registry and report. On the whiteboard, attach a paper's verified original-source URL to its node's `link` property so readers can open the source directly. Do not invent a URL or use a citation ID as a link. When revising an existing research diagram, remove citation-number annotations while preserving its meaningful text and valid source links.
+
+---
+
 ## Setup (compute these constants before Phase 0)
 
 Read `SESSION_ID`, `WORK_DIR`, and `REPORT_LINK` from the `## Research Session` section in `# Runtime Context` (provided at session start), and compute:
