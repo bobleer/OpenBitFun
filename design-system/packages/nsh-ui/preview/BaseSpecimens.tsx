@@ -47,7 +47,7 @@ export function baseSpecimens() {
     Avatar: () => <ui.Avatar name="Open BitFun" size={40} />,
     CalendarCell: () => surface(<>
       <ui.CalendarCell date={{ value: "2026-12-07", placeholder: "Choose a date" }} />
-      <ui.CalendarCell agenda={{ time: "09:00–10:00", title: "Planning", description: "Workspace review", tone: "accent" }} />
+      <ui.CalendarCell agenda={{ time: "09:00–10:00", title: "Planning", description: "Workspace review" }} />
     </>),
     CalendarGrid: () => <ui.CalendarGrid columns={3}>{["Mon", "Tue", "Wed"].map(day =>
       <ui.CalendarCell label={day}>{text(day)}</ui.CalendarCell>)}</ui.CalendarGrid>,

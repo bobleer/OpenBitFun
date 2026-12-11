@@ -1,6 +1,6 @@
 import { computed, signal, Text, View, type JSX, type ViewProps } from "nsh";
 import { Cell, Plot } from "nsh/base/plot";
-import { focusPaint, ink, sizeToken, space, TextLabel, textRecipe, token, useAppearance, type Tone } from "./appearance";
+import { focusPaint, sizeToken, space, TextLabel, textRecipe, token, useAppearance } from "./appearance";
 import { ScrollArea } from "./content";
 
 export function CalendarGrid(props: Pick<ViewProps, "accessibilityLiveRegion" | "style"> & {
@@ -19,7 +19,7 @@ export function CalendarCell(props: Pick<ViewProps, "style" | "hoverStyle" | "ac
   "onPress" | "tooltip" | "hitSlop" | "testID"> & {
   label?: string; selected?: boolean; pressed?: boolean; children?: JSX.Element;
   date?: { value: string; placeholder: string };
-  agenda?: { time: string; title: string; description?: string; tone?: Tone; past?: boolean };
+  agenda?: { time: string; title: string; description?: string; past?: boolean };
 }) {
   const textSize = (key: "sm" | "md") => {
     const size = sizeToken(`type.label.${key}.fontSize`);
@@ -28,8 +28,7 @@ export function CalendarCell(props: Pick<ViewProps, "style" | "hoverStyle" | "ac
   const agendaFrame = (): ViewProps["style"] => ({
     flexDirection: "row", alignItems: "stretch", justifyContent: "flex-start",
     gap: space(3), paddingHorizontal: space(3), paddingVertical: space(2),
-    borderRadius: sizeToken("radius.sm"), borderLeftWidth: 3,
-    borderLeftColor: token(ink[props.agenda?.tone ?? "accent"]),
+    borderRadius: sizeToken("radius.sm"),
     backgroundColor: token("color.surface.subtle"), opacity: props.agenda?.past ? 0.65 : 1,
   });
   const dateFrame = (): ViewProps["style"] => ({
