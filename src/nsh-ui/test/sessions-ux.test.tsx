@@ -1354,6 +1354,30 @@ test("the context ring reports the window the host measured", async () => {
   expect(app.shows("id:context-breakdown-summary")).toBe(true);
   expect(app.shows("id:context-breakdown-conversation")).toBe(true);
 
+  // Segments sit inside one unified capsule fill with a tight 1px hairline seam between adjacent slices.
+  const meterFill = app.layout("id:context-usage-meter-fill")!;
+  const segSys = app.layout("id:context-meter-seg-systemRules")!;
+  const segTools = app.layout("id:context-meter-seg-toolsSkills")!;
+  const segConv = app.layout("id:context-meter-seg-conversation")!;
+  expect(Math.abs(segSys.x - meterFill.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs((segTools.x - (segSys.x + segSys.width)) - 1)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs((segConv.x + segConv.width) - (meterFill.x + meterFill.width))).toBeLessThanOrEqual(1);
+
+  // Bidirectional hover cross-highlighting between breakdown rows and segmented capsule slices.
+  await app.hover("id:context-breakdown-toolsSkills");
+  expect(app.accessibility("id:context-breakdown-toolsSkills")?.selected).toBe(true);
+  expect(app.accessibility("id:context-meter-seg-toolsSkills")?.selected).toBe(true);
+  expect(app.accessibility("id:context-meter-seg-conversation")?.selected).toBe(false);
+
+  await app.hover("id:context-meter-seg-conversation");
+  expect(app.accessibility("id:context-meter-seg-conversation")?.selected).toBe(true);
+  expect(app.accessibility("id:context-breakdown-conversation")?.selected).toBe(true);
+  expect(app.accessibility("id:context-breakdown-toolsSkills")?.selected).toBe(false);
+
+  await app.hover("id:context-compact-button");
+  expect(app.accessibility("id:context-breakdown-conversation")?.selected).toBe(false);
+  expect(app.accessibility("id:context-meter-seg-conversation")?.selected).toBe(false);
+
   // Manual compaction button runs the shared host `compact` command and dismisses the popover.
   await app.waitFor("id:context-compact-button");
   await app.press("id:context-compact-button");
@@ -1807,15 +1831,25 @@ test("a narrow chat runs full width with the composer controls in its + menu", a
   await app.press("agent-picker");
   await app.waitFor("agent-option-Standard");
 
-  // A first turn started by another client arrives while the picker is open.
+  // A first turn started by another client arrives while the picker is open:
+  // the list stays inspectable, but mode rows immediately become non-switchable,
+  // and the "+" menu trigger stays enabled so the user can still inspect the list.
   await app.host.send("openbitfun.event", {
     event: "agentic://dialog-turn-started",
     payload: { sessionId: "fresh", turnId: "first-turn", userInput: "Hello" },
   });
+  await app.waitUntil(() => !app.enabled("agent-option-Minimal"));
+  expect(app.enabled("agent-option-Standard")).toBe(false);
+  await app.keyboard.press("escape");
   await app.waitFor("agent-option-Standard", { state: "gone" });
   await app.press("composer-plus");
   await app.waitFor("agent-picker");
-  expect(app.enabled("agent-picker")).toBe(false);
+  expect(app.enabled("agent-picker")).toBe(true);
+  await app.press("agent-picker");
+  await app.waitFor("agent-option-Minimal");
+  expect(app.enabled("agent-option-Minimal")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.waitFor("agent-option-Minimal", { state: "gone" });
 
   // Back to a wide window, the row shows its controls again.
   await app.setViewport(1440, 900);
@@ -2174,7 +2208,7 @@ test("native visualize figures hydrate their sealed source from a summary transc
     Boolean((call.request as Record<string, unknown>)?.figure_source))).toBe(true);
 });
 
-test("assistant workspace exposes only Claw, locks composer switcher, and does not pollute project defaults", async () => {
+test("assistant workspace exposes only Claw, hides composer mode picker, and does not pollute project defaults", async () => {
   const backend = createBackend({
     openedWorkspaces: [
       { id: "workspace-1", name: "OpenBitFun", rootPath: "/repo", workspaceKind: "local" },
@@ -2228,10 +2262,9 @@ test("assistant workspace exposes only Claw, locks composer switcher, and does n
     agentType: "Claw",
   });
 
-  // Composer calmly displays Claw as a non-interactive locked badge (not a mode switcher).
-  await app.waitFor("label:agent-picker >> text:Claw");
-  expect(app.shows("label:agent-picker >> text:Claw")).toBe(true);
-  expect(app.enabled("agent-picker")).toBe(false);
+  // Assistant workspaces hide the composer mode selector completely.
+  await app.waitFor("agent-picker", { state: "gone" });
+  expect(app.shows("agent-picker")).toBe(false);
   expect(app.shows("agent-option-Standard")).toBe(false);
   expect(app.shows("agent-option-Ultimate")).toBe(false);
   expect(app.shows("agent-option-Creative")).toBe(false);
@@ -2257,19 +2290,19 @@ test("assistant workspace exposes only Claw, locks composer switcher, and does n
   });
   await app.waitFor("label:agent-picker >> text:Creative");
 
-  // Re-open the assistant session on a compact viewport: the `+` menu keeps Agent: Claw disabled.
+  // Re-open the assistant session on a compact viewport: the `+` menu omits the mode picker completely.
   await showAllSessions(app);
   await app.hover("id:sidebar-workspace-row-asst-1");
   await app.press("sidebar-new-session-asst-1");
-  await app.waitFor("label:agent-picker >> text:Claw");
+  await app.waitFor("agent-picker", { state: "gone" });
   await app.setViewport(480, 900);
   await app.waitFor("composer-plus");
   await app.press("composer-plus");
-  await app.waitFor("label:agent-picker >> text:Agent: Claw");
-  expect(app.enabled("agent-picker")).toBe(false);
+  await app.waitFor("attach-image-file");
+  expect(app.shows("agent-picker")).toBe(false);
 });
 
-test("creating a session from the sidebar assistant `+` clears stale project mode choices and locks to Claw", async () => {
+test("creating a session from the sidebar assistant `+` clears stale project mode choices and hides the mode picker", async () => {
   const backend = createBackend({
     openedWorkspaces: [
       { id: "workspace-1", name: "openbitfun", rootPath: "/Users/me/openbitfun", workspaceKind: "local" },
@@ -2292,7 +2325,7 @@ test("creating a session from the sidebar assistant `+` clears stale project mod
   await app.waitFor("label:agent-picker >> text:Creative");
 
   // Starting a new session from the sidebar `+` icon on Muse switches workspace,
-  // clears stale project modes, creates a Claw session, and locks the picker.
+  // clears stale project modes, creates a Claw session, and hides the mode picker.
   await app.hover("sidebar-workspace-toggle-asst-1");
   await app.press("sidebar-new-session-asst-1");
   await app.waitUntil(() =>
@@ -2304,10 +2337,77 @@ test("creating a session from the sidebar assistant `+` clears stale project mod
     call => call.action === "create_session" && (call.request as Record<string, unknown>)?.workspaceId === "asst-1",
   );
   expect(created?.request).toMatchObject({ workspaceId: "asst-1", agentType: "Claw" });
-  await app.waitFor("label:agent-picker >> text:Claw");
-  expect(app.enabled("agent-picker")).toBe(false);
+  await app.waitFor("agent-picker", { state: "gone" });
+  expect(app.shows("agent-picker")).toBe(false);
   expect(app.shows("agent-option-Standard")).toBe(false);
   expect(app.shows("agent-option-Creative")).toBe(false);
+});
+
+test("split pane opens a read-only mode list for its own session and hides it for assistant sessions", async () => {
+  const backend = createBackend({
+    openedWorkspaces: [
+      { id: "workspace-1", name: "openbitfun", rootPath: "/Users/me/openbitfun", workspaceKind: "local" },
+      { id: "asst-1", name: "Muse", rootPath: "/assistants/muse", workspaceKind: "assistant" },
+    ],
+    sessions: [
+      {
+        sessionId: "proj-fresh",
+        sessionName: "Fresh project thread",
+        lastUpdated: 1763200000000,
+        messageCount: 0,
+        agentType: "Standard",
+        workspaceId: "workspace-1",
+      },
+      {
+        sessionId: "proj-started",
+        sessionName: "Started project thread",
+        lastUpdated: 1763150000000,
+        messageCount: 2,
+        agentType: "Ultimate",
+        workspaceId: "workspace-1",
+      },
+      {
+        sessionId: "asst-session-1",
+        sessionName: "Assistant chat",
+        lastUpdated: 1763100000000,
+        messageCount: 1,
+        agentType: "Claw",
+        workspaceId: "asst-1",
+      },
+    ],
+  });
+
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "Fresh project thread");
+  await app.waitFor("label:agent-picker >> text:Standard");
+
+  // Open split view: Pane 1 loads "Started project thread" (Ultimate).
+  await app.press("id:session-split-toggle");
+  await app.waitFor("id:secondary-session-pane");
+  await app.waitFor("label:secondary-agent-picker >> text:Ultimate");
+  expect(app.enabled("secondary-agent-picker")).toBe(true);
+
+  // Clicking Pane 1's mode trigger opens a read-only list highlighting Ultimate,
+  // even while Pane 0 is an unstarted session, without allowing mode switches.
+  await app.press("secondary-agent-picker");
+  await app.waitFor("agent-option-Ultimate");
+  expect(app.shows("✓ Ultimate")).toBe(true);
+  expect(app.enabled("agent-option-Minimal")).toBe(false);
+  expect(app.enabled("agent-option-Standard")).toBe(false);
+  expect(app.enabled("agent-option-Ultimate")).toBe(false);
+  expect(app.enabled("agent-option-Creative")).toBe(false);
+  expect(backend.sessionModeWrites).toHaveLength(0);
+  await app.keyboard.press("escape");
+  await app.waitFor("agent-option-Ultimate", { state: "gone" });
+
+  // Opening an assistant session in Pane 1 hides secondary-agent-picker completely.
+  await app.hover("id:sidebar-session-asst-session-1");
+  await app.press("sidebar-session-actions-asst-session-1");
+  await app.waitFor("Open in split view");
+  await app.press("Open in split view");
+  await app.waitFor("secondary-agent-picker", { state: "gone" });
+  expect(app.shows("secondary-agent-picker")).toBe(false);
+  expect(app.shows("label:agent-picker >> text:Standard")).toBe(true);
 });
 
 test("a restored primary selector with no configured primary prompts for a model", async () => {
@@ -2426,7 +2526,8 @@ test("composer syncs session model from get_session_model_target, omits open ske
     modelName: "cfg-fast",
     reasoningPreset: "low",
   });
-  await app.press("model-config-close");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:model-picker", { state: "gone" });
 
   // While a turn is running, the redundant footer caption ("Steering the running turn")
   // is not rendered underneath the composer.
@@ -2537,7 +2638,8 @@ test("hovering model picker rows keeps the list width and position steady across
   expect(Math.abs(duringPrimary.x - before.x)).toBeLessThan(0.5);
   expect(Math.abs(duringPrimary.y - before.y)).toBeLessThan(0.5);
   expect(sidePrimary.width).toBeLessThanOrEqual(264);
-  expect(sidePrimary.width).toBeGreaterThan(app.layout("id:model-config-side-panel >> model-config-close")!.width);
+  expect(sidePrimary.width).toBeGreaterThanOrEqual(200);
+  expect(app.shows("model-config-close")).toBe(false);
   assertNoOverlap(duringPrimary, sidePrimary);
 
   await app.hover("label:model-option-cfg-fast");
@@ -2558,7 +2660,7 @@ test("hovering model picker rows keeps the list width and position steady across
   expect(app.shows("id:model-picker")).toBe(true);
 
   // Close and reopen on a tighter desktop viewport where the submenu may need to flip to the left.
-  await app.press("model-config-close");
+  await app.keyboard.press("escape");
   await app.waitFor("id:model-picker", { state: "gone" });
   await app.setViewport(900, 820);
   await app.press("bot-capsule-trigger");

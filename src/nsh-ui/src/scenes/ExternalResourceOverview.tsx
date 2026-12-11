@@ -8,7 +8,7 @@ const categories = {
   preferences: { label: "settings.externalImports.catalog.preferences", icon: "sliders" },
   command: { label: "settings.externalImports.catalog.commands", icon: "command" },
   tool: { label: "settings.externalImports.catalog.tools", icon: "wrench" },
-  subagent: { label: "settings.externalImports.catalog.subagents", icon: "bot" },
+  subagent: { label: "settings.externalImports.catalog.subagents", icon: "agent" },
   skills: { label: "settings.externalImports.catalog.skills", icon: "notes" },
   mcp: { label: "settings.externalImports.catalog.mcp", icon: "server" },
   hooks: { label: "settings.externalImports.catalog.hooks", icon: "network" },

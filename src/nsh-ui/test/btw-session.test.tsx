@@ -250,7 +250,7 @@ test("BTW shares model config side panel, composer controls, and aligned pane fo
   expect(app.shows("context-option-256000")).toBe(true);
   await app.press("reasoning-option-low");
   await app.press("context-option-256000");
-  await app.press("model-config-close");
+  await app.keyboard.press("escape");
   await app.waitFor("id:model-config-side-panel", { state: "gone" });
   expect(modelWrites).toHaveLength(0);
   expect(app.shows("label:btw-bot-capsule-trigger >> text:Low · 256K")).toBe(true);

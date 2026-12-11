@@ -40,7 +40,7 @@ const groups = [
   { kind: "message", title: "search.messages", icon: "message-circle" },
   { kind: "file", title: "search.files", icon: "file-text" },
   { kind: "workspace", title: "search.workspaces", icon: "folder" },
-  { kind: "assistant", title: "search.assistants", icon: "bot" },
+  { kind: "assistant", title: "search.assistants", icon: "agent" },
 ] as const satisfies ReadonlyArray<{ kind: SearchItem["kind"]; title: MessageKey; icon: IconName }>;
 const scopes = [["all", "search.scopeAll"], ["actions", "search.scopeActions"], ["content", "search.scopeContent"]] as const;
 const frequentCommands = [

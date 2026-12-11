@@ -195,7 +195,7 @@ const ICON_BY_KIND: Record<ToolKind, IconName> = {
   websearch: "globe",
   webfetch: "link",
   todo: "check-circle",
-  task: "bot",
+  task: "agent",
   question: "help-circle",
   review: "shield",
   image: "image",

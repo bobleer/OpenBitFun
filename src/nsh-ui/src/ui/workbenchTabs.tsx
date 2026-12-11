@@ -1,16 +1,16 @@
 import { computed, effect, Scroll, signal, untracked, View, type Point, type ScrollRef, type Size } from "nsh";
 import { sizeToken, UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
-import { DocumentTabs } from "../../../../design-system/packages/nsh-ui/src/navigation";
+import { DocumentTabs, type DocumentTabFrame } from "../../../../design-system/packages/nsh-ui/src/navigation";
 import { accountStatus } from "../homeStore";
 import { tr, type MessageKey } from "../i18n";
 import {
   activeScene, activeSession, activeSessionDevice, activeSessionId, activeWorkspaceId, closeSessionView,
   libraryTab, navigateScene, selectSession, type LibraryTab, type SceneId,
 } from "../state";
-import { componentAppearance, designControlColors, palette, radii, space } from "../theme";
+import { componentAppearance, palette, radii, space } from "../theme";
 import { workbenchTabs as tabs, type WorkbenchTarget } from "../workbenchTabStore";
 import { Icon, type IconName } from "./icons";
-import { motionReduced, SelectionCapsule, type CapsuleFrame } from "./motion";
+import { motionReduced } from "./motion";
 import { ContextMenuOverlay, type DropdownMenuItem } from "./overlays";
 import { IconButton } from "./primitives";
 
@@ -39,7 +39,7 @@ const sceneIcons: Partial<Record<SceneId, IconName>> = {
 };
 
 const libraryIcons: Record<LibraryTab, IconName> = {
-  assistants: "bot",
+  assistants: "agent",
   agents: "cpu",
   skills: "sparkles",
   spaces: "layout-grid",
@@ -216,8 +216,8 @@ export function WorkbenchTabs(props: { onNewSession?: () => void } = {}) {
         onPress={() => scrollByPage(left ? -1 : 1)} />
     </If>;
   };
-  const frames = signal<Record<string, CapsuleFrame>>({});
-  const recordFrame = (id: string, frame: CapsuleFrame) => {
+  const frames = signal<Record<string, DocumentTabFrame>>({});
+  const recordFrame = (id: string, frame: DocumentTabFrame) => {
     const old = frames()[id];
     if (old && old.x === frame.x && old.y === frame.y && old.width === frame.width && old.height === frame.height) return;
     frames.update(current => ({ ...current, [id]: frame }));
@@ -258,7 +258,7 @@ export function WorkbenchTabs(props: { onNewSession?: () => void } = {}) {
         targetX = Math.min(limit, rightEdge - viewWidth);
       }
       if (targetX !== null && Math.abs(targetX - currentX) > 1) {
-        scrollRef?.scrollTo({ x: targetX, animated: tabChanged && !motionReduced() });
+        scrollRef?.scrollTo({ x: targetX, animated: false });
       }
     });
   });
@@ -302,15 +302,7 @@ export function WorkbenchTabs(props: { onNewSession?: () => void } = {}) {
               };
             })}
             activeId={currentTarget()?.id ?? null}
-            selectionIndicator={{
-              ready: () => Boolean(activeTabId() && frames()[activeTabId()]),
-              recordFrame,
-              view: <SelectionCapsule value={activeTabId} frames={frames} style={() => ({
-                borderRadius: radii.pill,
-                borderCurve: "continuous",
-                backgroundColor: designControlColors()?.rowSelection ?? palette().chromeActive,
-              })} />,
-            }}
+            onTabLayout={recordFrame}
             onSelect={id => {
               const target = tabs().find(tab => tab.id === id);
               if (target && currentTarget()?.id !== id) activate(target);

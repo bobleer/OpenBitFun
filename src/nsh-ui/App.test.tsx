@@ -822,12 +822,23 @@ test("a started session keeps its agent; one with no turn takes the pick", async
     sessionId: "session-fresh",
     agentType: "Ultimate",
   });
-  expect(app.enabled("agent-picker")).toBe(false);
+  expect(app.enabled("agent-picker")).toBe(true);
 
   await openSessionRow(app, "NSH skeleton >> nth=0");
   await app.waitFor("label:agent-picker >> text:Standard");
-  expect(app.enabled("agent-picker")).toBe(false);
-  expect(app.shows("agent-option-Minimal")).toBe(false);
+  // Started sessions keep the trigger visually active and open the list,
+  // while individual mode options are disabled and cannot be switched.
+  expect(app.enabled("agent-picker")).toBe(true);
+  await app.press("agent-picker");
+  await app.waitFor("agent-option-Minimal");
+  expect(app.shows("✓ Standard")).toBe(true);
+  expect(app.enabled("agent-option-Minimal")).toBe(false);
+  expect(app.enabled("agent-option-Standard")).toBe(false);
+  expect(app.enabled("agent-option-Ultimate")).toBe(false);
+  expect(app.enabled("agent-option-Creative")).toBe(false);
+  await app.press("agent-submenu-builtin");
+  await app.waitFor("agent-option-DeepResearch");
+  expect(app.enabled("agent-option-DeepResearch")).toBe(false);
   expect(backend.sessionModeWrites).toHaveLength(1);
   expect(backend.actions()).not.toContain("create_session");
 });
