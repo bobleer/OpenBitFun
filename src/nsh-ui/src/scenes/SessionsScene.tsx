@@ -1705,7 +1705,7 @@ function SessionToolsToggleButton() {
 
 /**
  * Single unified desktop header bar shared by Primary, Secondary Split, and BTW panes.
- * Guarantees pixel-identical height (`layout.topBarHeight`), borders, typography, and focus indicator.
+ * Guarantees pixel-identical height (`layout.topBarHeight`), borders, and typography.
  * Adapts automatically to narrow/split widths via a compact 2-line stack within the same 44 px bar.
  */
 function SessionHeaderBar(props: {
@@ -1727,7 +1727,6 @@ function SessionHeaderBar(props: {
   deviation?: (compact: () => boolean) => JSX.Element;
   hasMeta?: () => boolean;
   focusAccessibilityLabel?: string | (() => string | undefined);
-  focusIndicatorTestID?: string;
   onFocus?: () => void;
   actions?: JSX.Element;
   subline?: JSX.Element;
@@ -1785,11 +1784,7 @@ function SessionHeaderBar(props: {
         gap: space.hair,
         backgroundColor: palette().canvas,
         borderBottomWidth: layout.chromeBorderWidth,
-        borderColor: props.focused?.()
-          ? palette().accent
-          : props.bordered?.()
-            ? palette().borderSubtle
-            : "transparent",
+        borderColor: props.bordered?.() ? palette().borderSubtle : "transparent",
         flexShrink: 0,
         ...paintTransition(MOTION_DURATION.fast),
       }}
@@ -1909,20 +1904,6 @@ function SessionHeaderBar(props: {
         </View>
       </ConversationToolbar>
       {props.subline}
-      <If when={Boolean(props.focused?.())}>
-        <View
-          testID={props.focusIndicatorTestID}
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            bottom: -layout.chromeBorderWidth,
-            height: 2,
-            backgroundColor: palette().accent,
-            pointerEvents: "none",
-          }}
-        />
-      </If>
     </View>
   );
 }
@@ -2113,7 +2094,6 @@ function ConversationHeader(props: { paneToRight: () => boolean; auxPaneHosted?:
             tall={() => Boolean(sessionOrigin() || sessionImportedSource())}
             hasMeta={() => Boolean(sessionWorkspaceName() || sessionDeviceLabel())}
             focusAccessibilityLabel={() => (anyRightSplitOpen() ? "primary-pane-focus" : undefined)}
-            focusIndicatorTestID="primary-pane-active-indicator"
             onFocus={() => {
               if (anyRightSplitOpen()) focusPane(0);
             }}
@@ -3085,28 +3065,19 @@ function ThinkingBlock(props: {
       open={expanded}
       contentGap={space.xs}
       content={() => (
-        <View
-          style={{
-            marginLeft: TRANSCRIPT_ROW_RAIL_OFFSET,
-            paddingLeft: 15,
-            borderLeftWidth: 2,
-            borderColor: props.live ? palette().accentBorder : palette().borderSubtle,
-            ...paintTransition(MOTION_DURATION.base),
-          }}
-        >
-          <Scroll smoothWheel ref={tailRef} style={{ maxHeight: 300, minHeight: 0 }} scrollbar={true}>
-            <TextView
-              markdown={resolvedText()}
-              ref={selection.textViewRef}
-              onSelectionChange={selection.changed}
-              selectable
-              links="report"
-              onLinkPress={handleMarkdownLink}
-              options={props.live ? STREAMING_MARKDOWN_OPTIONS : STATIC_MARKDOWN_OPTIONS}
-              styles={createMarkdownStyles({ compact: true, baseFontSize: 13 })}
-            />
-          </Scroll>
-        </View>
+        <Scroll smoothWheel ref={tailRef}
+          style={{ marginLeft: TRANSCRIPT_ROW_RAIL_OFFSET + space.md, maxHeight: 300, minHeight: 0 }} scrollbar={true}>
+          <TextView
+            markdown={resolvedText()}
+            ref={selection.textViewRef}
+            onSelectionChange={selection.changed}
+            selectable
+            links="report"
+            onLinkPress={handleMarkdownLink}
+            options={props.live ? STREAMING_MARKDOWN_OPTIONS : STATIC_MARKDOWN_OPTIONS}
+            styles={createMarkdownStyles({ compact: true, baseFontSize: 13 })}
+          />
+        </Scroll>
       )}
     >
       <FlowDisclosureRow
@@ -13050,7 +13021,6 @@ function SecondaryHeader(props?: { auxPaneHosted?: boolean }) {
       bordered={() => true}
       hasMeta={() => Boolean(secondarySessionId()) && Boolean(secondaryWorkspaceLabel() || secondaryDeviceLabel())}
       focusAccessibilityLabel="secondary-pane-focus"
-      focusIndicatorTestID="secondary-pane-active-indicator"
       onFocus={() => focusPane(1)}
       breadcrumb={compact => (
         <SessionBreadcrumb
@@ -14276,7 +14246,6 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
             leadingIcon="sparkles"
             bordered={() => true}
             focusAccessibilityLabel="btw-pane-focus"
-            focusIndicatorTestID="btw-pane-active-indicator"
             onFocus={activateBtw}
             deviation={compact => (
               <DeviationChip

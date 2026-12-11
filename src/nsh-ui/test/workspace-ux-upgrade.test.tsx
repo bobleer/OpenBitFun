@@ -801,26 +801,26 @@ test("split pane focus switches on clicking anywhere in either pane, and bottom-
   await openSession(app, "NSH skeleton");
   await app.waitFor("Port the session list.");
 
-  // Open split view: Pane 1 starts focused with its active indicator dot.
+  // Open split view: Pane 1 starts focused.
   await app.press("id:session-split-toggle");
   await app.waitFor("id:secondary-session-pane");
-  await app.waitFor("id:secondary-pane-active-indicator");
-  expect(app.shows("id:primary-pane-active-indicator")).toBe(false);
+  await app.waitUntil(() => app.accessibility("secondary-pane-focus")?.selected === true);
+  expect(app.accessibility("primary-pane-focus")?.selected).toBe(false);
 
-  // Clicking Pane 0's header switches the active indicator immediately.
+  // Clicking Pane 0's header focuses it.
   await app.press("primary-pane-focus");
-  await app.waitFor("id:primary-pane-active-indicator");
-  expect(app.shows("id:secondary-pane-active-indicator")).toBe(false);
+  await app.waitUntil(() => app.accessibility("primary-pane-focus")?.selected === true);
+  expect(app.accessibility("secondary-pane-focus")?.selected).toBe(false);
 
-  // Clicking Pane 1's transcript content switches the active indicator back to Pane 1.
-  await app.press("Port the terminal.");
-  await app.waitFor("id:secondary-pane-active-indicator");
-  expect(app.shows("id:primary-pane-active-indicator")).toBe(false);
+  // Clicking Pane 1's transcript focuses Pane 1.
+  await app.touch([{ id: 1, actions: [{ type: "down", target: "text:Port the terminal." }, { type: "up" }] }]);
+  await app.waitUntil(() => app.accessibility("secondary-pane-focus")?.selected === true);
+  expect(app.accessibility("primary-pane-focus")?.selected).toBe(false);
 
-  // Clicking Pane 0's transcript content switches the active indicator back to Pane 0.
-  await app.press("Port the session list.");
-  await app.waitFor("id:primary-pane-active-indicator");
-  expect(app.shows("id:secondary-pane-active-indicator")).toBe(false);
+  // Clicking Pane 0's transcript focuses Pane 0.
+  await app.touch([{ id: 1, actions: [{ type: "down", target: "text:Port the session list." }, { type: "up" }] }]);
+  await app.waitUntil(() => app.accessibility("primary-pane-focus")?.selected === true);
+  expect(app.accessibility("secondary-pane-focus")?.selected).toBe(false);
 
   // Close split pane, open Files in right AuxPane -> narrow stacked mode (< 600px), then dock to bottom -> wide side-by-side.
   await app.press("session-pane-close-1");
@@ -1051,11 +1051,7 @@ test("split + right sidebar keeps 44px 2-line headers aligned, pins the inspecto
   expect(t0.y).toBe(t1.y);
   expect(m0.y).toBe(m1.y);
 
-  // Active focus bar spans the full pane header width and aligns flush with the neighboring header's bottom hairline.
-  const focusBar = app.layout("id:secondary-pane-active-indicator")!;
-  expect(Math.abs(focusBar.width - h1.width)).toBeLessThanOrEqual(2);
-  expect(focusBar.y + focusBar.height).toBe(h1.y + h1.height);
-  expect(focusBar.y + focusBar.height).toBe(h0.y + h0.height);
+  expect(h1.y + h1.height).toBe(h0.y + h0.height);
 
   // Constrained 1240px laptop viewport with docked sidebar + split -> AuxPane degrades to sheet so panes stay wide!
   await app.setViewport(1240, 800);
@@ -1193,7 +1189,7 @@ test("AuxPane decouples from Pane 0 in split view: binds to focused pane, routes
   await app.waitFor("id:secondary-session-header");
   await app.press("id:sidebar-session-s-b1");
   await app.waitFor("id:secondary-session-header >> text:Remote build");
-  await app.waitFor("id:secondary-pane-active-indicator");
+  await app.waitUntil(() => app.accessibility("secondary-pane-focus")?.selected === true);
 
   // Open AuxPane while Pane 1 is focused -> binds to Pane 1 (UBUNTU / RemoteRepo) and fetches its files!
   await app.press("id:session-tools-toggle");
@@ -1206,7 +1202,7 @@ test("AuxPane decouples from Pane 0 in split view: binds to focused pane, routes
 
   // Casually focusing Pane 0 does NOT disrupt the pinned AuxPane files!
   await app.press("primary-pane-focus");
-  await app.waitFor("id:primary-pane-active-indicator");
+  await app.waitUntil(() => app.accessibility("primary-pane-focus")?.selected === true);
   expect(app.shows("explorer-row-ubuntu-only.rs")).toBe(true);
   expect(app.shows("id:aux-scope-switcher >> text:UBUNTU · RemoteRepo")).toBe(true);
 
@@ -1240,17 +1236,17 @@ test("AuxPane decouples from Pane 0 in split view: binds to focused pane, routes
   // close AuxPane, then reopen via top-right toggle on Pane 1 -> Pane 0 stays focused (no focus hijack!)
   // and AuxPane opens directly on the focused Pane 0 (UBUNTU · RemoteRepo)!
   await app.press("primary-pane-focus");
-  await app.waitFor("id:primary-pane-active-indicator");
+  await app.waitUntil(() => app.accessibility("primary-pane-focus")?.selected === true);
   await app.press("id:aux-scope-switcher");
   await app.waitFor("aux-scope-pane-1");
   await app.press("aux-scope-pane-1");
   await app.waitFor("text:mac-main");
   await app.press("id:session-tools-toggle");
   await app.waitFor("id:aux-pane-header", { state: "gone" });
-  expect(app.shows("id:primary-pane-active-indicator")).toBe(true);
+  expect(app.accessibility("primary-pane-focus")?.selected).toBe(true);
   await app.press("id:session-tools-toggle");
   await app.waitFor("id:aux-scope-switcher >> text:UBUNTU · RemoteRepo");
-  expect(app.shows("id:primary-pane-active-indicator")).toBe(true);
+  expect(app.accessibility("primary-pane-focus")?.selected).toBe(true);
   await app.waitFor("text:ubuntu-main");
 });
 
