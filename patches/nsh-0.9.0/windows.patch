@@ -48,3 +48,39 @@
              // `nsh run` ends with its host and stops the dev server: a host
              // started again would be cut off from both, so it only quits.
              log::warn!("a development host quits on restart; restarting runs in a packaged app");
+--- a/src/input.rs
++++ b/src/input.rs
+@@ -116,6 +116,18 @@
+ const MODIFIER_KEYS: [u16; 11] = [
+     0x10, 0x11, VK_MENU, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C,
+ ];
++
++/// Ctrl+C and Ctrl+Insert copy without moving keyboard focus.
++fn is_copy(event: &KeyEvent) -> bool {
++    const VK_C: u16 = 0x43;
++    const VK_INSERT: u16 = 0x2d;
++    matches!(event.vk, VK_C | VK_INSERT)
++        && event.modifiers
++            == (Modifiers {
++                ctrl: true,
++                ..Default::default()
++            })
++}
+
+ /// What a pointer did.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -1714,9 +1726,11 @@
+ /// and runs nothing else.
+ pub(crate) fn key(surface: &Rc<Surface>, event: KeyEvent) -> bool {
+     let input = &surface.input;
+-    if MODIFIER_KEYS.contains(&event.vk) && !event.repeat {
+-        modifiers_changed(surface, event.modifiers);
+-    } else if event.down {
++    if MODIFIER_KEYS.contains(&event.vk) {
++        if !event.repeat {
++            modifiers_changed(surface, event.modifiers);
++        }
++    } else if event.down && !is_copy(&event) {
+         // Before the key acts: the focus it moves shows (`focus-visible:`).
+         surface.control(|c| c.set_input_modality(InputModality::Keyboard));
+     }

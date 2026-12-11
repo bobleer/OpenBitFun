@@ -69,3 +69,18 @@ the mobile app's `nsh.lock`. Update these patches together with the NSH pin.
 
 Run `pnpm run nsh-ui:dev` for web hot reload. To verify the release bundle,
 run `pnpm run desktop-nsh:web` followed by `node scripts/test-nsh-web-motion.mjs`.
+
+## NSH 0.9.0 selection and keyboard focus
+
+The platform input adapters preserve the current focus-ring state during a
+copy shortcut. This lets users copy a pointer selection while a toolbar is
+open. Tab navigation still reveals keyboard focus. The keyboard event continues
+to the existing shortcut and clipboard handlers.
+
+The regression fixture exercises both pointer and keyboard focus. Run it from
+the repository root with a patched host, for example on the web:
+
+```sh
+NSH_RUNTIME=$(node --input-type=module -e 'import { webRuntimeEnv } from "./scripts/nsh-motion-runtime.mjs"; console.log(webRuntimeEnv(process.env, true).NSH_RUNTIME)') \
+  nsh test --target web tests/e2e/native/copy-focus/selection.test.tsx
+```

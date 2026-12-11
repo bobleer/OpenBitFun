@@ -50,3 +50,43 @@
              // `nsh run` ends with its host and stops the dev server: a host
              // started again would be cut off from both, so it only quits.
              log::warn!("a development host quits on restart; restarting runs in a packaged app");
+--- a/src/key_focus.rs
++++ b/src/key_focus.rs
+@@ -419,7 +419,14 @@
+             .downcast_ref::<gdk::KeyEvent>()
+             .is_some_and(gdk::KeyEvent::is_modifier)
+     });
+-    if !modifier {
++    let copy = event
++        .and_then(|e| e.downcast_ref::<gdk::KeyEvent>())
++        .is_some_and(|e| {
++            [gdk::Key::c, gdk::Key::Insert]
++                .iter()
++                .any(|key| e.matches(*key, gdk::ModifierType::CONTROL_MASK) == gdk::KeyMatch::Exact)
++        });
++    if !modifier && !copy {
+         surface.control(|c| c.set_input_modality(nsh_core::platform::InputModality::Keyboard));
+     }
+     // A binding a previous press's raw dispatch reported must not leave its
+--- a/src/agent.rs
++++ b/src/agent.rs
+@@ -401,9 +401,16 @@
+             Keystroke::parse(keys, nsh_core::platform::Os::Linux).map_err(|e| e.to_string())?;
+         // As a keyboard's keys do (`key_focus`), whichever way the
+         // keystroke goes in below.
+-        self.on_main(|surface| {
+-            surface.control(|c| c.set_input_modality(nsh_core::platform::InputModality::Keyboard))
+-        });
++        let ctrl = nsh_core::keymap::Modifiers {
++            ctrl: true,
++            ..Default::default()
++        };
++        if !(stroke.modifiers == ctrl && matches!(stroke.key, K::Char('c') | K::Insert)) {
++            self.on_main(|surface| {
++                surface
++                    .control(|c| c.set_input_modality(nsh_core::platform::InputModality::Keyboard))
++            });
++        }
+         // A real keystroke where there are real key events: GTK's
+         // shortcut controllers, the focus' key bindings and the input
+         // method see it as they see a keyboard's.

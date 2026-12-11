@@ -193,7 +193,7 @@ export function androidRuntimeEnv(env) {
     }
     for (const file of ['classes', 'classes.jar', 'classes.dex', 'sources.txt']) rmSync(path.join(stage, file), { recursive: true });
   });
-  return { ...env, NSH_RUNTIME: runtime };
+  return mobileCargoEnv({ ...env, NSH_RUNTIME: runtime }, [source]);
 }
 
 export function runtimeEnv(target, env, development = false) {

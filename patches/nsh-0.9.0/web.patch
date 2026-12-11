@@ -91,3 +91,21 @@
    }
  
    /**
+--- a/nsh.js
++++ b/nsh.js
+@@ -10829,7 +10829,14 @@
+     // the core shows the focus by it (`focus-visible:`), as the browser
+     // decides `:focus-visible`. Only a change crosses to the engine.
+     root.addEventListener("pointerdown", () => this.inputWith(1), true);
+-    window.addEventListener("keydown", (e) => MODALITY_KEYS_SKIPPED.has(e.key) || this.inputWith(0), true);
++    window.addEventListener("keydown", (e) => {
++      if (MODALITY_KEYS_SKIPPED.has(e.key)) return;
++      // Preserve pointer focus styling while the browser copies a selection.
++      const copyModifier = APPLE ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
++      if (copyModifier && !e.shiftKey && !e.altKey &&
++          (keyCode(e) === "c".charCodeAt(0) || (!APPLE && e.key === "Insert"))) return;
++      this.inputWith(0);
++    }, true);
+     root.addEventListener("pointerdown", (e) => this.pointerDown(e));
+     // A responder that blocks native scrolling (`setResponder`, a
+     // `TouchClaim`'s `block_native`) keeps its touches: the browser would
