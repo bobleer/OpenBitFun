@@ -930,8 +930,21 @@ impl SessionManager {
     }
 
     fn fallback_session_title(user_message: &str, max_length: usize) -> String {
+        static MARKDOWN_LINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"(?i)\[([^\]\n]+)\]\((?:https?://|www\.)[^)\s]+\)")
+                .expect("valid title markdown link pattern")
+        });
+        static URL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"(?i)[<(]?(?:https?://|www\.)[^\s<>，。！？；]+>?")
+                .expect("valid title URL pattern")
+        });
         let max_length = max_length.max(1);
-        let normalized = Self::normalize_whitespace(user_message);
+        let labels = MARKDOWN_LINK.replace_all(user_message, "$1");
+        let without_urls = URL.replace_all(&labels, "");
+        let normalized = Self::normalize_whitespace(&without_urls);
+        let normalized = normalized
+            .trim_matches(['<', '>', '(', ')', '[', ']', '`'])
+            .trim();
 
         if normalized.is_empty() {
             return Self::truncate_chars("New Session", max_length);
@@ -10563,6 +10576,27 @@ impl SessionManager {
         max_length: usize,
         admitted: Option<(&str, &str)>,
     ) -> OpenBitFunResult<Option<String>> {
+        let factory = get_global_ai_client_factory().await.map_err(|e| {
+            OpenBitFunError::AIClient(format!("Failed to get AI client factory: {e}"))
+        })?;
+        self.try_generate_session_title_with_factory(
+            session_id,
+            user_message,
+            max_length,
+            admitted,
+            &factory,
+        )
+        .await
+    }
+
+    async fn try_generate_session_title_with_factory(
+        &self,
+        session_id: &str,
+        user_message: &str,
+        max_length: usize,
+        admitted: Option<(&str, &str)>,
+        factory: &crate::infrastructure::ai::AIClientFactory,
+    ) -> OpenBitFunResult<Option<String>> {
         use crate::util::types::Message;
 
         // Match agent `LANGUAGE_PREFERENCE`: use `app.language`, not I18nService (see `app_language` module).
@@ -10617,9 +10651,6 @@ impl SessionManager {
 
         // Resolve the task model. Inherit uses the session's resolved model
         // identity but deliberately does not carry its reasoning preset.
-        let ai_client_factory = get_global_ai_client_factory().await.map_err(|e| {
-            OpenBitFunError::AIClient(format!("Failed to get AI client factory: {}", e))
-        })?;
         let title_session = self
             .get_session(session_id)
             .ok_or_else(|| OpenBitFunError::NotFound(format!("Session not found: {session_id}")))?;
@@ -10628,14 +10659,53 @@ impl SessionManager {
             .ok_or_else(|| {
                 OpenBitFunError::AIClient("Failed to load AI configuration".to_string())
             })?;
-        let ai_client = self
-            .session_title_client(&title_session, &ai_config, admitted, &ai_client_factory)
+        let task_client = self
+            .session_title_client(&title_session, &ai_config, admitted, factory)
+            .await;
+        let first = match &task_client {
+            Ok(client) => {
+                Self::session_title_from_client(client, messages.clone(), max_length).await
+            }
+            Err(error) => Err(OpenBitFunError::AIClient(error.to_string())),
+        };
+        if matches!(&first, Ok(Some(_)))
+            || matches!(
+                ai_config.task_models.session_title,
+                crate::service::config::types::TaskModelSelection::Inherit
+            )
+        {
+            return first;
+        }
+        // Reuse the turn's admitted binding, including pool members. Never
+        // replace it with the global primary slot or change session settings.
+        let main_client = self
+            .session_title_main_client(&title_session, &ai_config, admitted, factory)
             .await?;
+        if task_client
+            .as_ref()
+            .is_ok_and(|client| Arc::ptr_eq(client, &main_client))
+        {
+            return first;
+        }
+        match first {
+            Err(error) => warn!("Session title task model failed; trying session model: {error}"),
+            Ok(None) => warn!("Session title task model returned no title; trying session model"),
+            Ok(Some(_)) => unreachable!("successful title already returned"),
+        }
+        Self::session_title_from_client(&main_client, messages, max_length).await
+    }
 
-        let response = ai_client
-            .send_message(messages, None)
+    async fn session_title_from_client(
+        client: &crate::infrastructure::ai::AIClient,
+        messages: Vec<crate::util::types::Message>,
+        max_length: usize,
+    ) -> OpenBitFunResult<Option<String>> {
+        // Title generation owns its small cross-model attempt chain. The
+        // general ten-attempt retry loop would delay trying the session model.
+        let response = client
+            .send_message_once_with_trace_and_request_context(messages, None, None, None)
             .await
-            .map_err(|e| OpenBitFunError::ai(format!("AI call failed: {}", e)))?;
+            .map_err(|e| OpenBitFunError::ai(format!("AI call failed: {e}")))?;
 
         let title = sanitize_plain_model_output(&response.text);
         if title.is_empty() {
