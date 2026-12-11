@@ -480,3 +480,5 @@ The four marker forms, all on their own line, are:
 Valid `<phase-id>` values: `phase-0-orient`, `phase-1-specialists`, `phase-2-citations`, `phase-3-debate-r1`, `phase-3-debate-r2`, `phase-4-factcheck`, `phase-5-arbitration`, `phase-6-report`, `complete`.
 
 These markers are the contract between you and the UI. Emit them every time the corresponding state transition or registration happens. Missing markers degrade the user-visible progress display.
+
+The host consumes these markers as internal metadata; they are not user-facing progress messages. After each PHASE marker, write one short progress sentence in `<USER_LANG>` explaining the work about to happen (or the result when complete). Before a batch of CITATION markers, introduce the sources with a short sentence in `<USER_LANG>`; the host displays the markers as compact clickable source numbers. Do not repeat internal field names, authority flags, or phase IDs in the progress prose.

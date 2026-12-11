@@ -759,7 +759,7 @@ impl RoundExecutor {
         let request_to_stream_processing_ms = elapsed_ms_u64(request_started_at);
         let result = self
             .stream_processor
-            .process_stream_with_options(
+            .process_stream_with_projection(
                 response.stream,
                 StreamProcessor::derive_watchdog_timeout(idle_timeout),
                 response.raw_sse_rx,
@@ -778,6 +778,7 @@ impl RoundExecutor {
                     suppress_failure_lifecycle_event: true,
                     ..Default::default()
                 },
+                context.agent_type == "DeepResearch",
             )
             .await;
         ProcessedModelStream {

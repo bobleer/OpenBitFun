@@ -1288,7 +1288,17 @@ fn remote_chat_history_turn_from_core_turn(
                 .iter()
                 .map(|item| RemoteChatHistoryTextItem {
                     id: item.id.clone(),
-                    content: item.content.clone(),
+                    content: if turn
+                        .agent_type
+                        .as_deref()
+                        .is_none_or(|agent| agent == "DeepResearch")
+                    {
+                        openbitfun_product_domains::research_display::research_display_markdown(
+                            &item.content,
+                        )
+                    } else {
+                        item.content.clone()
+                    },
                     order_index: item.order_index,
                     is_subagent: item.is_subagent_item.unwrap_or(false),
                     parent_task_tool_id: item.parent_task_tool_id.clone(),
@@ -5561,6 +5571,46 @@ mod tests {
                 .map(|cursor| cursor.starts_with("tv1:0:")),
             Some(true)
         );
+    }
+
+    #[test]
+    fn research_projection_cleans_legacy_history_without_rewriting_records() {
+        use openbitfun_services_integrations::remote_connect::TranscriptItemView;
+        let raw = "[[CITATION:cit_001|high|false|https://example.org/paper]]\n[[PHASE:phase-3-debate-r1]]\n";
+        let mut turn = remote_history_test_turn(TurnStatus::Completed, None);
+        turn.agent_type = Some("DeepResearch".into());
+        turn.model_rounds[0].text_items[1].content = raw.into();
+        // Read a serialized old payload as well as the current in-memory shape.
+        let record = serde_json::to_value(&turn).unwrap();
+        let legacy: DialogTurnData = serde_json::from_value(record.clone()).unwrap();
+        let view = session_transcript_view_from_turns("session-1", &[legacy.clone()], None, false);
+        let shown = view.turns[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                TranscriptItemView::Text { text, .. } => Some(text),
+                _ => None,
+            })
+            .unwrap();
+        assert!(shown.contains("[1](<https://example.org/paper>)"));
+        assert!(!shown.contains("[["));
+        let mobile = remote_chat_messages_from_turns(&[legacy.clone()], &no_host_image_pixels);
+        assert!(mobile
+            .iter()
+            .any(|message| message.content.contains("[1](<https://example.org/paper>)")));
+        assert_eq!(serde_json::to_value(&legacy).unwrap(), record);
+        turn.agent_type = None;
+        let view = session_transcript_view_from_turns("session-1", &[turn.clone()], None, false);
+        assert!(!serde_json::to_value(&view.turns[0].items)
+            .unwrap()
+            .to_string()
+            .contains("[[CITATION:"));
+        turn.agent_type = Some("Standard".into());
+        let view = session_transcript_view_from_turns("session-1", &[turn], None, false);
+        assert!(serde_json::to_value(&view.turns[0].items)
+            .unwrap()
+            .to_string()
+            .contains("[[CITATION:"));
     }
 
     #[test]
