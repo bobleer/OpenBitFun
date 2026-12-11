@@ -1039,6 +1039,8 @@ export const componentAppearance = computed(() => {
     "color.field.borderActive": colors.fieldFocusBorder,
     "color.field.borderFocus": colors.fieldFocusBorder,
     "color.selection.surface": colors.chromeActive,
+    "color.control.segmented.track": colors.segmentedTrackBg,
+    "color.control.segmented.thumb": colors.panelRaised,
     "color.action.neutral.surface": colors.surfaceSubtle,
     "color.action.neutral.surfacePressed": colors.surfaceTertiary,
     "color.action.primary.background": colors.actionPrimaryBg,
