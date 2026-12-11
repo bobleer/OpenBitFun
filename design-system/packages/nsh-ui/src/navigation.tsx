@@ -173,7 +173,7 @@ export function DocumentTabTrigger(props: Pick<ViewProps, "onPress" | "onLongPre
   </View>;
 }
 
-/** Workbench tabs center their content independently of the overlaid close button. */
+/** Workbench tabs align their leading icon with the opposite close button while keeping the label centered. */
 export function DocumentTabs(props: {
   label: string;
   items: readonly DocumentTab[];
@@ -236,16 +236,13 @@ export function DocumentTabs(props: {
           <Tab selected={active()} testID={id} accessibilityLabel={item().label}
             tooltip={item().label} onPress={() => props.onSelect(id)} focusVisibleStyle={focusPaint()}
             activeStyle={{ transform: [{ scale: 0.98 }] }}
-            style={{ flex: 1, minWidth: 0, height: "100%", flexDirection: "row",
+            style={{ position: "relative", flex: 1, minWidth: 0, height: "100%", flexDirection: "row",
               borderRadius: pillRadius(), cursor: "pointer" }}>
             <View
               onLongPress={props.onContextMenu ? event => props.onContextMenu?.(id, event?.pagePosition ?? { x: 0, y: 0 }) : undefined}
               style={{ flex: 1, minWidth: 0, height: "100%",
-                paddingHorizontal: Math.max(inset(), actionSize() + actionInset()),
+                paddingHorizontal: Math.max(inset(), actionSize() + actionInset() + space(1) / 2),
                 flexDirection: "row", alignItems: "center", justifyContent: "center", gap: sizeToken("control.tabGroup.itemGap") }}>
-              <If when={item().leading != null}>
-                <View testID={`${id}-leading`} style={{ flexShrink: 0, alignItems: "center", justifyContent: "center" }}>{item().leading}</View>
-              </If>
               <TextLabel testID={item().labelTestID} size={sizeToken("type.label.md.fontSize")}
                 tone={active() ? undefined : "secondary"} weight="500"
                 style={{ flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis", userSelect: "none" }}>
@@ -253,6 +250,13 @@ export function DocumentTabs(props: {
               </TextLabel>
               {item().trailing}
             </View>
+            <If when={item().leading != null}>
+              <View testID={`${id}-leading`} style={{
+                position: "absolute", top: (size() - actionSize()) / 2, left: actionInset(),
+                width: actionSize(), height: actionSize(),
+                alignItems: "center", justifyContent: "center", pointerEvents: "none",
+              }}>{item().leading}</View>
+            </If>
           </Tab>
           <View style={{
             position: "absolute", top: (size() - actionSize()) / 2, right: actionInset(),
@@ -264,7 +268,7 @@ export function DocumentTabs(props: {
             transitionDuration: 140,
           }}>
             <IconButton label={item().closeLabel} name="xmark"
-              size={actionSize()} iconSize={11} shape="circle"
+              size={actionSize()} iconSize={sizeToken("control.tabGroup.itemIconSizeSm")} shape="circle"
               testID={`${id}-close`} onPress={() => props.onClose(id)} />
           </View>
         </View>

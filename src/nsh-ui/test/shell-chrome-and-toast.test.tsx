@@ -396,12 +396,19 @@ test("desktop workbench tabs keep their width and centered content as close butt
   const homeIcon = app.layout(`${home}-leading`)!;
   const homeLabel = `${home} >> text:Home`;
   const homeTitle = app.layout(homeLabel)!;
-  expect(Math.abs((homeIcon.x + homeTitle.x + homeTitle.width) / 2 - (homeTab.x + homeTab.width / 2)))
+  expect(Math.abs((homeTitle.x + homeTitle.width / 2) - (homeTab.x + homeTab.width / 2)))
     .toBeLessThanOrEqual(1);
+  expect(homeIcon.x).toBeGreaterThan(homeTab.x);
+  expect(homeIcon.x + homeIcon.width).toBeLessThan(homeTitle.x);
   await app.hover(home);
   const close = app.layout(`${home}-close`)!;
   expect(close.x).toBeGreaterThan(homeTitle.x + homeTitle.width);
   expect(close.x + close.width).toBeLessThan(homeTab.x + homeTab.width);
+  expect(homeIcon.width).toBe(close.width);
+  expect(homeIcon.height).toBe(close.height);
+  expect(homeIcon.y).toBe(close.y);
+  expect(Math.abs((homeIcon.x - homeTab.x) - ((homeTab.x + homeTab.width) - (close.x + close.width))))
+    .toBeLessThanOrEqual(1);
   expect(app.viewStyle(`${home}-close`)?.effectiveOpacity).toBe(1);
   expect(app.layout(`${home}-leading`)).toEqual(homeIcon);
   expect(app.layout(homeLabel)).toEqual(homeTitle);
