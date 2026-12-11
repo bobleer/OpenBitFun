@@ -2118,14 +2118,15 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
   const scopeMenuOpen = signal(false);
   const scopeAnchor = signal<ViewRef | null>(null);
   const showScope = () => !compactShell() && auxShowScopeSwitcher();
-  // Adaptive 3-tier Antigravity pill tabs: full icon+label pills when >= 580 px,
-  // icon-only inactive pills + active label pill when narrow (260-579 px), and
-  // dropdown picker only when ultra-cramped (< 260 px).
+  // Adaptive 3-tier pill tabs: full icon+label pills when wide, 5 icon-only + active
+  // icon+label pill when medium, and dropdown picker when narrow. Only tab text scales
+  // with uiFontScale(); icons, paddings, gaps, drag handle, and action buttons stay fixed.
   const availHeaderWidth = () =>
-    headerWidth() - (props.captionInset?.() ?? 0) - (showScope() ? 160 : 0);
-  const useTabPicker = () => headerWidth() > 0 && availHeaderWidth() < Math.round(260 * uiFontScale());
+    headerWidth() - (props.captionInset?.() ?? 0) - (showScope() ? 176 : 0);
+  const useTabPicker = () =>
+    headerWidth() > 0 && availHeaderWidth() < Math.round(304 + 80 * uiFontScale());
   const useCompactTabPills = () =>
-    !compactShell() && headerWidth() > 0 && availHeaderWidth() < Math.round(580 * uiFontScale());
+    !compactShell() && headerWidth() > 0 && availHeaderWidth() < Math.round(340 + 310 * uiFontScale());
   const draggingHeader = signal(false);
   let lastDragPos: PanPoint | null = null;
   cleanup(() => {
@@ -2393,14 +2394,14 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         onLayout={event => headerWidth.set(event.bounds.size.width)}
         style={{
           height: compactShell() ? layout.phoneTopBarHeight : layout.topBarHeight,
-          paddingLeft: compactShell() ? space.md : space.sm,
+          paddingLeft: compactShell() ? space.md : controlsLead() ? space.sm : space.xs,
           paddingRight: compactShell() ? space.xs : (props.captionInset?.() ?? 0) + space.md,
           paddingBottom: !auxAsSheet() && (auxPaneSide() !== "bottom" || auxFillsScene())
             ? sceneToolbarBottomPadding()
             : 0,
           flexDirection: "row",
           alignItems: "stretch",
-          gap: space.sm,
+          gap: compactShell() ? space.sm : space.xs,
           flexShrink: 0,
           backgroundColor: palette().canvas,
           borderBottomWidth: 1,
@@ -2411,20 +2412,60 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         <If
           when={compactShell()}
           else={
-            <If
-              when={useTabPicker()}
-              else={auxTabItems()}
+            <View
+              style={{
+                flex: 1,
+                minWidth: 0,
+                flexDirection: "row",
+                alignItems: "stretch",
+                gap: space.sm,
+                paddingHorizontal: space.xs,
+                overflow: "hidden",
+              }}
             >
-              <SelectDropdown
-                testID="aux-tab-picker"
-                variant="ghost"
-                size="sm"
-                style={{ alignSelf: "center" }}
-                options={AUX_TABS.map(tab => ({ value: tab.id, label: tr(tab.labelKey), icon: tab.icon }))}
-                value={auxPaneTab()}
-                onChange={tab => auxPaneTab.set(tab)}
-              />
-            </If>
+              <If
+                when={useTabPicker()}
+                else={auxTabItems()}
+              >
+                <SelectDropdown
+                  testID="aux-tab-picker"
+                  variant="ghost"
+                  size="sm"
+                  style={{ alignSelf: "center" }}
+                  options={AUX_TABS.map(tab => ({ value: tab.id, label: tr(tab.labelKey), icon: tab.icon }))}
+                  value={auxPaneTab()}
+                  onChange={tab => auxPaneTab.set(tab)}
+                />
+              </If>
+              {auxScopeChip()}
+              {/* Draggable header spacer: pull downwards to dock at bottom, or left/right to move sides. */}
+              <View
+                {...headerDragResponder.panHandlers}
+                accessibilityLabel="aux-dock-drag-handle"
+                tooltip={<TooltipBubble text={tr("nav.dragToDock")} />}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  alignSelf: "stretch",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  overflow: "hidden",
+                  cursor: draggingHeader() ? "grabbing" : "grab",
+                  userSelect: "none",
+                }}
+              >
+                <View
+                  style={{
+                    width: 28,
+                    height: 3,
+                    borderRadius: radii.pill,
+                    backgroundColor: palette().accent,
+                    opacity: draggingHeader() ? 1 : 0,
+                    ...paintTransition(MOTION_DURATION.fast),
+                  }}
+                />
+              </View>
+            </View>
           }
         >
           <ScrollArea
@@ -2438,35 +2479,6 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
           >
             {auxTabItems()}
           </ScrollArea>
-        </If>
-        {auxScopeChip()}
-        {/* Draggable header spacer: pull downwards to dock at bottom, or left/right to move sides. */}
-        <If when={!compactShell()}>
-          <View
-            {...headerDragResponder.panHandlers}
-            accessibilityLabel="aux-dock-drag-handle"
-            tooltip={<TooltipBubble text={tr("nav.dragToDock")} />}
-            style={{
-              flex: 1,
-              minWidth: 24,
-              alignSelf: "stretch",
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: draggingHeader() ? "grabbing" : "grab",
-              userSelect: "none",
-            }}
-          >
-            <View
-              style={{
-                width: 28,
-                height: 3,
-                borderRadius: radii.pill,
-                backgroundColor: palette().accent,
-                opacity: draggingHeader() ? 1 : 0,
-                ...paintTransition(MOTION_DURATION.fast),
-              }}
-            />
-          </View>
         </If>
         <If when={!controlsLead()}>{controls}</If>
       </View>

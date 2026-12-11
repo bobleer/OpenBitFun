@@ -758,6 +758,16 @@ test("sidebar session timestamps always render compact English units (1s/1m/1h/1
   expect(app.shows("text:16h")).toBe(true);
   expect(app.shows("text:1d")).toBe(true);
   expect(app.texts().some(t => t.includes("分钟前") || t.includes("小时前") || t.includes("天前"))).toBe(false);
+
+  const unselectedTitleStyle = app.spanStyle("id:sidebar-session-s-hour >> text:Recent hours");
+  const unselectedAgeStyle = app.spanStyle("id:sidebar-session-age-s-hour >> text:16h");
+  expect(unselectedAgeStyle.fontFamily).toBe(unselectedTitleStyle.fontFamily);
+  expect(unselectedTitleStyle.fontWeight).toBe(400);
+  expect(unselectedAgeStyle.fontWeight).toBe(400);
+
+  const selectedAgeStyle = app.spanStyle("id:sidebar-session-age-s-min >> text:19m");
+  expect(selectedAgeStyle.fontFamily).toBe(unselectedTitleStyle.fontFamily);
+  expect(selectedAgeStyle.fontWeight).toBe(400);
 });
 
 test("leading active sessions stay visible past the 3-row preview and collapsed workspaces show their active mark", async () => {

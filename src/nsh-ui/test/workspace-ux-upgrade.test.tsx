@@ -1336,3 +1336,118 @@ test("opening split view starts both sessions at equal widths even after a prior
   const reopened1 = app.layout("id:secondary-session-pane")!;
   expect(Math.abs(reopened0.width - reopened1.width)).toBeLessThanOrEqual(2);
 });
+
+test("narrow right AuxPane keeps collapse and header controls inside bounds across widths, tabs, locales, and font scales", async () => {
+  const assertControlsInsideHeader = (app: Awaited<ReturnType<typeof open>>) => {
+    const header = app.layout("id:aux-pane-header")!;
+    const dock = app.layout("aux-dock-toggle")!;
+    const expand = app.layout("aux-expand")!;
+    const close = app.layout("aux-close")!;
+    expect(header).toBeTruthy();
+    expect(dock).toBeTruthy();
+    expect(expand).toBeTruthy();
+    expect(close).toBeTruthy();
+    expect(dock.x).toBeGreaterThanOrEqual(header.x);
+    expect(dock.x + dock.width).toBeLessThanOrEqual(expand.x);
+    expect(expand.x + expand.width).toBeLessThanOrEqual(close.x);
+    expect(close.x + close.width).toBeLessThanOrEqual(header.x + header.width);
+    if (app.shows("id:aux-tab-picker")) {
+      const picker = app.layout("id:aux-tab-picker")!;
+      expect(picker.x).toBeGreaterThanOrEqual(header.x);
+      expect(picker.x + picker.width).toBeLessThanOrEqual(dock.x);
+    } else if (app.shows("aux-tab-space")) {
+      const lastTab = app.layout("aux-tab-space")!;
+      expect(lastTab.x + lastTab.width).toBeLessThanOrEqual(dock.x);
+    }
+    if (app.shows("id:aux-scope-switcher")) {
+      const scope = app.layout("id:aux-scope-switcher")!;
+      expect(scope.x + scope.width).toBeLessThanOrEqual(dock.x);
+    }
+  };
+
+  // 1. Minimum docked width (300 px) in zh-CN: controls stay inside the header and aux-close works.
+  const zhBackend = createBackend({ configs: { app: { language: "zh-CN" } } });
+  const zhApp = await open("../App.tsx", {
+    ...DESKTOP,
+    storage: {
+      "openbitfun.nsh.locale.v1": "zh-CN",
+      "openbitfun.nsh.shell-layout.v1": JSON.stringify({ auxPaneWidth: 300 }),
+    },
+    host: { handlers: zhBackend.handlers },
+  });
+  await openSession(zhApp, "NSH skeleton");
+  await zhApp.press("id:session-tools-toggle");
+  await zhApp.waitFor("id:aux-pane-header");
+  await zhApp.waitFor("id:aux-tab-picker");
+  assertControlsInsideHeader(zhApp);
+  await zhApp.press("aux-close");
+  await zhApp.waitFor("id:aux-pane-header", { state: "gone" });
+
+  // 2. English longest active tab ("Whiteboard") across narrow (300 px), medium (400 px),
+  //    near-full-tab boundary (590 px), and wide (680 px) widths + drag back to minimum.
+  const enBackend = createBackend();
+  const enApp = await open("../App.tsx", {
+    ...DESKTOP,
+    storage: {
+      "openbitfun.nsh.shell-layout.v1": JSON.stringify({ auxPaneWidth: 300 }),
+    },
+    host: { handlers: enBackend.handlers },
+  });
+  await openSession(enApp, "NSH skeleton");
+  await enApp.press("id:session-tools-toggle");
+  await enApp.waitFor("id:aux-tab-picker");
+  await enApp.press("id:aux-tab-picker");
+  await enApp.press("role:listbox >> label:Whiteboard");
+  await enApp.waitFor("id:aux-tab-picker >> text:Whiteboard");
+  assertControlsInsideHeader(enApp);
+
+  // Widen just past the Tier 2 threshold (~390 px) -> compact pill tabs fit without clipping or pushing controls out.
+  await enApp.drag("aux-split-handle-right", { x: -90 });
+  await enApp.waitFor("aux-tab-whiteboard");
+  assertControlsInsideHeader(enApp);
+
+  // Widen to ~590 px (former overflow dead zone) -> controls stay inside bounds.
+  await enApp.drag("aux-split-handle-right", { x: -200 });
+  await enApp.waitFor("aux-tab-whiteboard");
+  assertControlsInsideHeader(enApp);
+
+  // Widen past Tier 1 threshold (~670 px) -> full pill tabs fit without pushing controls out.
+  await enApp.drag("aux-split-handle-right", { x: -80 });
+  await enApp.waitFor("label:aux-tab-git >> text:Changes");
+  assertControlsInsideHeader(enApp);
+
+  // Drag back down to minimum 300 px -> switches cleanly to picker and keeps aux-close clickable.
+  await enApp.drag("aux-split-handle-right", { x: 420 });
+  await enApp.waitFor("id:aux-tab-picker");
+  assertControlsInsideHeader(enApp);
+
+  // Narrow viewport degrades right AuxPane to a 300 px sheet -> controls stay inside bounds.
+  await enApp.setViewport(960, 800);
+  await enApp.waitFor("aux-pane-sheet");
+  await enApp.waitFor("id:aux-tab-picker");
+  assertControlsInsideHeader(enApp);
+  await enApp.press("aux-close");
+  await enApp.waitFor("id:aux-pane-header", { state: "gone" });
+
+  // 3. Narrow right AuxPane with split-view scope switcher AND small/large font scale keeps controls inside bounds.
+  for (const fontPreference of [{ uiSize: { level: "custom", customPx: 12 } }, { uiSize: { level: "custom", customPx: 20 } }]) {
+    const scaledBackend = createBackend({ fontPreference });
+    const scaledApp = await open("../App.tsx", {
+      ...DESKTOP,
+      storage: {
+        "openbitfun.nsh.shell-layout.v1": JSON.stringify({ auxPaneWidth: 300 }),
+      },
+      host: { handlers: scaledBackend.handlers },
+    });
+    await openSession(scaledApp, "NSH skeleton");
+    await scaledApp.press("id:session-split-toggle");
+    await scaledApp.waitFor("id:secondary-session-header");
+    await scaledApp.press("id:session-tools-toggle");
+    await scaledApp.waitFor("id:aux-pane-header");
+    await openSessionToolTab(scaledApp, "whiteboard");
+    await scaledApp.waitFor("id:aux-scope-switcher");
+    assertControlsInsideHeader(scaledApp);
+    await scaledApp.press("aux-close");
+    await scaledApp.waitFor("id:aux-pane-header", { state: "gone" });
+  }
+});

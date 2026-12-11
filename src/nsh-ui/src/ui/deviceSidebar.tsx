@@ -13,7 +13,7 @@
 // On a phone the same tree is the session list scene, with touch-sized rows.
 
 import { cleanup, computed, effect, platform, signal, Text, untracked, View, type JSX, type Point, type ViewRef } from "nsh";
-import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
+import { TextLabel, UiTheme, textRecipe } from "../../../../design-system/packages/nsh-ui/src/appearance";
 import { NavigationHeading, NavigationItem, NavigationLabel } from "../../../../design-system/packages/nsh-ui/src/navigation";
 import { backendConnection, fleetActive, invokeRawCommand, listenEvent } from "../bridge";
 import { assistantAvatarWritten } from "../assistantStore";
@@ -336,16 +336,20 @@ function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: Tre
           else={
             <If when={props.row.ageMs ? formatCompactRelativeTime(props.row.ageMs) : ""}>
               {age => (
-                <Text
+                <TextLabel
+                  testID={`sidebar-session-age-${props.row.sessionId}`}
+                  tone="muted"
                   style={{
-                    ...textStyle("micro", { color: palette().chromeTextMuted, tabular: true }),
+                    ...textRecipe("type.meta"),
+                    fontVariant: ["tabular-nums"],
                     flexShrink: 0,
                     opacity: 0.72,
                     paddingLeft: space.xs,
+                    userSelect: "none",
                   }}
                 >
                   {age()}
-                </Text>
+                </TextLabel>
               )}
             </If>
           }
