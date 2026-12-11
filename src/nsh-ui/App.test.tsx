@@ -4456,6 +4456,63 @@ test("About comes from the native menu and shows this window's build", async () 
   await app.waitFor("label:About OpenBitFun >> text:1.4.2");
 });
 
+test("About dialog transitions cleanly from check to available, download progress, and restart", async () => {
+  const backend = createBackend();
+  const native = nativeWindowHandlers(backend, "macos");
+  let finishDownload: (() => void) | undefined;
+  let installedVersion = "";
+  const handlers = {
+    ...native.handlers,
+    "openbitfun.invoke": (data: unknown) => {
+      const args = (data ?? {}) as { action?: string; request?: { version?: string } };
+      if (args.action === "get_pending_update") return { ok: true, value: null };
+      if (args.action === "check_for_updates") {
+        return {
+          ok: true,
+          value: { updateAvailable: true, currentVersion: "1.4.2", latestVersion: "1.5.0" },
+        };
+      }
+      if (args.action === "download_update") {
+        return new Promise(resolve => {
+          finishDownload = () => resolve({ ok: true, value: { version: "1.5.0" } });
+        });
+      }
+      if (args.action === "install_pending_update") {
+        installedVersion = String(args.request?.version ?? "");
+        return { ok: true, value: null };
+      }
+      return backend.handlers["openbitfun.invoke"](data);
+    },
+  };
+  const app = await open("./App.tsx", { ...DESKTOP, host: { handlers } });
+
+  await showAllSessions(app, "NSH skeleton");
+  await app.host.send("openbitfun.event", { event: "openbitfun_menu_about", payload: null });
+  await app.waitFor("label:About OpenBitFun >> text:1.4.2");
+  await app.waitFor("id:about-update-action");
+
+  await app.press("id:about-update-action");
+  await app.waitFor("id:about-update-panel >> text:Update available");
+  await app.waitFor("id:about-update-panel >> text:1.5.0");
+
+  const downloading = app.press("id:about-update-action");
+  await app.waitUntil(() => Boolean(finishDownload));
+  await app.waitFor("id:about-update-progress");
+  await app.host.send("openbitfun.event", {
+    event: "openbitfun-update-progress",
+    payload: { version: "1.5.0", phase: "downloading", fraction: 0.42 },
+  });
+  await app.waitFor("id:about-update-progress >> text:42%");
+
+  finishDownload?.();
+  await downloading;
+  await app.waitFor("id:about-update-panel >> text:Ready to install");
+  await app.waitFor("id:about-update-panel >> text:1.5.0");
+
+  await app.press("id:about-update-action");
+  await app.waitUntil(() => installedVersion === "1.5.0");
+});
+
 test("the account menu checks for updates, offers the download and then the restart", async () => {
   const backend = createBackend();
   const native = nativeWindowHandlers(backend, "macos");

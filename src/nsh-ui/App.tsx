@@ -310,7 +310,7 @@ import {
 } from "./src/ui/AccountAuthModal";
 import { RemoteDisclaimerModal } from "./src/ui/RemoteDisclaimerModal";
 import { createLazyScene } from "./src/ui/lazyScene";
-import { AboutDialog, openAboutDialog } from "./src/ui/AboutDialog";
+import { AboutDialog, openAboutDialog, type AboutUpdateState } from "./src/ui/AboutDialog";
 import { LanWebUiDialog, openLanWebUiDialog } from "./src/ui/LanWebUiDialog";
 import {
   clearNotifications,
@@ -1331,6 +1331,8 @@ type AppUpdateStatus = { download: UpdateDownload | null; pending: PendingAppUpd
 const updatePhase = signal<UpdatePhase>("idle");
 const updateVersion = signal<string>("");
 const updateFraction = signal<number | null>(null);
+const updateUpToDate = signal<boolean>(false);
+const updateError = signal<string>("");
 let updateRevision = 0;
 
 function isUpdateDownloading(): boolean {
@@ -1372,6 +1374,8 @@ function applyUpdateDownload(download: UpdateDownload): void {
   // still completes a manual update on an older desktop backend.
   if (!download?.version || updatePhase() === "installing") return;
   updateRevision++;
+  updateError.set("");
+  updateUpToDate.set(false);
   updateVersion.set(download.version);
   updateFraction.set(download.fraction);
   updatePhase.set(download.phase);
@@ -1380,12 +1384,18 @@ function applyUpdateDownload(download: UpdateDownload): void {
 function showReadyUpdate(pending: PendingAppUpdate | null, notify: boolean): void {
   if (!pending?.version || updatePhase() === "installing") return;
   const changed = pending.version !== updateVersion() || updatePhase() !== "ready";
+  updateUpToDate.set(false);
   updateVersion.set(pending.version);
   updatePhase.set("ready");
   if (pending.installError) {
-    pushToast(tr("shell.updates.failed", { error: errorText(pending.installError) }), "error");
-  } else if (notify && changed) {
-    pushToast(tr("shell.updates.readyVersion", { version: pending.version }), "info");
+    const message = errorText(pending.installError);
+    updateError.set(message);
+    pushToast(tr("shell.updates.failed", { error: message }), "error");
+  } else {
+    updateError.set("");
+    if (notify && changed) {
+      pushToast(tr("shell.updates.readyVersion", { version: pending.version }), "info");
+    }
   }
 }
 
@@ -1415,6 +1425,8 @@ async function checkForAppUpdates(): Promise<void> {
   }
   updateRevision++;
   const previous = updatePhase();
+  updateError.set("");
+  updateUpToDate.set(false);
   updatePhase.set("checking");
   try {
     const result = await invokeCommand<{
@@ -1424,6 +1436,7 @@ async function checkForAppUpdates(): Promise<void> {
     }>("check_for_updates", {});
     if (updatePhase() !== "checking") return;
     if (result?.updateAvailable && result.latestVersion) {
+      updateUpToDate.set(false);
       if (previous === "ready" && updateVersion() === result.latestVersion) {
         updatePhase.set("ready");
         pushToast(tr("shell.updates.readyVersion", { version: result.latestVersion }), "info");
@@ -1434,12 +1447,15 @@ async function checkForAppUpdates(): Promise<void> {
       }
     } else {
       updatePhase.set(previous === "ready" ? "ready" : "idle");
+      updateUpToDate.set(previous !== "ready");
       pushToast(tr("shell.updates.upToDate", { version: result?.currentVersion ?? "" }), "success");
     }
   } catch (error) {
     if (updatePhase() !== "checking") return;
     updatePhase.set(previous === "ready" ? "ready" : "idle");
-    pushToast(tr("shell.updates.failed", { error: errorText(error) }), "error");
+    const message = errorText(error);
+    updateError.set(message);
+    pushToast(tr("shell.updates.failed", { error: message }), "error");
   }
 }
 
@@ -1447,6 +1463,8 @@ async function downloadAppUpdate(): Promise<void> {
   const expected = updateVersion();
   if (!expected || updatePhase() !== "available") return;
   updateRevision++;
+  updateError.set("");
+  updateUpToDate.set(false);
   updateFraction.set(null);
   updatePhase.set("downloading");
   try {
@@ -1464,20 +1482,38 @@ function showUpdateDownloadFailure(version: string, error: unknown): void {
   if (!isUpdateDownloading() || updateVersion() !== version) return;
   updateRevision++;
   updatePhase.set("available");
-  pushToast(tr("shell.updates.failed", { error: errorText(error) }), "error");
+  const message = errorText(error);
+  updateError.set(message);
+  pushToast(tr("shell.updates.failed", { error: message }), "error");
 }
 
 async function installAppUpdate(): Promise<void> {
   const version = updateVersion();
   if (!version || updatePhase() !== "ready") return;
   updateRevision++;
+  updateError.set("");
   updatePhase.set("installing");
   try {
     await invokeCommand<unknown>("install_pending_update", { version });
   } catch (error) {
     updatePhase.set("ready");
-    pushToast(tr("shell.updates.failed", { error: errorText(error) }), "error");
+    const message = errorText(error);
+    updateError.set(message);
+    pushToast(tr("shell.updates.failed", { error: message }), "error");
   }
+}
+
+function aboutUpdateState(): AboutUpdateState {
+  return {
+    phase: updatePhase(),
+    version: updateVersion(),
+    fraction: updateFraction(),
+    upToDate: updateUpToDate(),
+    error: updateError(),
+    onCheck: () => void checkForAppUpdates(),
+    onDownload: () => void downloadAppUpdate(),
+    onInstall: () => void installAppUpdate(),
+  };
 }
 
 function updateMenuItem(): DropdownMenuItem {
@@ -3991,7 +4027,7 @@ function StudioApp() {
       <If when={sshModalsEverOpened()}>
         <LazySshWorkspaceModals />
       </If>
-      <AboutDialog updateAction={inAppUpdatesAvailable() ? updateMenuItem() : undefined} />
+      <AboutDialog update={inAppUpdatesAvailable() ? aboutUpdateState() : undefined} />
       <LanWebUiDialog />
       <CloseAskDialog />
       <ImageLightboxHost />
