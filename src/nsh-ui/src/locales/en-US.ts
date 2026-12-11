@@ -5239,6 +5239,7 @@ export const enUSMessages = {
   "subagent.status.cancelled": "Stopped",
   "subagent.unknownAgent": "Subagent",
   "subagent.openInSplit": "Open in split",
+  "subagent.promptHeading": "PROMPT",
   "subagent.promptLabel": "Task",
   "subagent.closeDetails": "Close details",
 } as const;

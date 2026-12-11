@@ -137,7 +137,7 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
   </UiTheme.Provider>;
 }
 
-async function copyToastText(text: string): Promise<boolean> {
+export async function copyTextToClipboard(text: string): Promise<boolean> {
   const result = await Clipboard.writeText(text).catch(() => "failed" as const);
   if (result !== "failed") return true;
   pushToast(tr("common.copyFailed"), "error");
@@ -148,7 +148,7 @@ async function copyToastText(text: string): Promise<boolean> {
 const toastOptions = {
   get copyLabel() { return tr("common.copy"); },
   get copiedLabel() { return tr("common.copied"); },
-  onCopy: copyToastText,
+  onCopy: copyTextToClipboard,
   get surfaceColor() { return palette().glassOverlayBg; },
 };
 

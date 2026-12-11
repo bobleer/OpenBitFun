@@ -173,8 +173,59 @@ test("parallel AgentSpawn cards surface directly in a grid between folded explor
   expect(app.shows("label:explore-group-explore:tool:wait-after")).toBe(true);
 
   // Clicking a linked subagent card on desktop opens the child session side-by-side in Split View.
+  await app.hover("label:subagent-card-spawn-1");
+  await app.waitFor("text:Inspect workspace crates");
   await app.press("label:subagent-card-spawn-1");
   await app.waitFor("Found 55 Rust workspace crates.");
+});
+
+test("each agent prompt stays open for selection and copying in a card-width hover panel", async () => {
+  const backend = createBackend();
+  const toolNames = ["AgentSpawn", "AgentFork", "AgentSendInput"];
+  const prompts = ["Inspect workspace crates", "Review the data flow", "Focus on the transport.\n  Keep this indentation.\n"];
+  withTurns(backend, {
+    "session-1": [{
+      turnId: "turn-prompts",
+      userMessage: { id: "u1", content: "Review the workspace" },
+      modelRounds: [{
+        toolItems: toolNames.map((toolName, i) => ({
+          id: `agent-${i}`, toolName,
+          toolCall: { input: { agent_id: "worker", agent_type: "SwarmWorker", prompt: prompts[i] } },
+        })),
+      }],
+    }],
+  });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("label:subagent-card-agent-0");
+  for (const [i, prompt] of prompts.entries()) {
+    const card = `label:subagent-card-agent-${i}`;
+    const tip = "text:PROMPT";
+    expect(app.shows(tip)).toBe(false);
+    await app.hover(card);
+    await app.waitFor(tip);
+    const bounds = app.layout(card)!;
+    const panel = app.layout(`id:subagent-prompt-subagents:tool:agent-0|agent-${i}`)!;
+    expect(panel.y).toBeGreaterThanOrEqual(bounds.y + bounds.height);
+    expect(Math.abs(panel.width - bounds.width)).toBeLessThan(1);
+    expect(Math.abs(panel.x - bounds.x)).toBeLessThan(1);
+    await app.hover(tip);
+    await app.wait(450);
+    expect(app.shows(tip)).toBe(true);
+    if (i === 0) {
+      await app.drag(`text:${prompt}`, { x: -45 });
+      await app.keyboard.press("mod+c");
+      await app.waitUntil(() => {
+        const excerpt = app.clipboard() ?? "";
+        return excerpt.length > 0 && excerpt.length < prompt.length && prompt.includes(excerpt);
+      });
+    }
+    await app.press("label:Copy");
+    await app.waitUntil(() => app.clipboard() === prompt);
+    expect(app.shows(tip)).toBe(true);
+    await app.hover("text:Review the workspace");
+    await app.waitUntil(() => !app.shows(tip));
+  }
 });
 
 test("live AgentSpawn card transitions from Spawning -> Running -> Done -> Failed via live runtime events", async () => {

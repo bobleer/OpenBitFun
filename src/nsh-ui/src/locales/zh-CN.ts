@@ -5238,6 +5238,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "subagent.status.cancelled": "已停止",
   "subagent.unknownAgent": "子代理",
   "subagent.openInSplit": "在分栏中打开",
+  "subagent.promptHeading": "PROMPT",
   "subagent.promptLabel": "任务",
   "subagent.closeDetails": "收起详情",
 };

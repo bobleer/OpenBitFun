@@ -5238,6 +5238,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "subagent.status.cancelled": "已停止",
   "subagent.unknownAgent": "子代理",
   "subagent.openInSplit": "在分欄中開啟",
+  "subagent.promptHeading": "PROMPT",
   "subagent.promptLabel": "任務",
   "subagent.closeDetails": "收合詳情",
 };

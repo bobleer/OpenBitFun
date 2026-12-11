@@ -12,7 +12,7 @@
  */
 
 import { McpAppLauncher } from "./sessionExtras"; // wave22-p5
-import { batch, cleanup, Clipboard, computed, effect, Image, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, Image, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
 import type { JSX, Signal, ViewRef, ViewStyle } from "nsh";
 import { DiffView } from "nsh/base";
 import { codeReviewReport } from "../codeReviewReport";
@@ -46,7 +46,7 @@ import { ReviewCoverageRetry } from "./ReviewCoverageRetry";
 import { ReviewRemediation } from "./ReviewRemediation";
 import type { ReviewTarget } from "../reviewStore";
 import { stateColor } from "./fleet";
-import { pushToast } from "./overlays";
+import { copyTextToClipboard, pushToast } from "./overlays";
 import { Icon, type IconName } from "./icons";
 import { openImageLightboxFromRef } from "./ImageLightbox";
 import {
@@ -544,10 +544,8 @@ export function addFoldedGroupOpenListener(listener: FoldedGroupOpenListener): (
   };
 }
 
-const copiedToolBlock = signal("");
-
-function SmallCopyButton(props: { copyKey: string; text: string }) {
-  const copied = computed(() => copiedToolBlock() === props.copyKey);
+export function SmallCopyButton(props: { copyKey: string; text: string }) {
+  const copied = signal(false);
   const label = () => copied() ? tr("common.copied") : tr("common.copy");
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   cleanup(() => {
@@ -567,12 +565,13 @@ function SmallCopyButton(props: { copyKey: string; text: string }) {
       accessibilityLabel={label()}
       tooltip={label()}
       onPress={() => {
-        void Clipboard.writeText(props.text).then(() => {
-          copiedToolBlock.set(props.copyKey);
+        void copyTextToClipboard(props.text).then(success => {
+          if (!success) return;
+          copied.set(true);
           if (copyTimer) clearTimeout(copyTimer);
           copyTimer = setTimeout(() => {
             copyTimer = null;
-            if (copiedToolBlock() === props.copyKey) copiedToolBlock.set("");
+            copied.set(false);
           }, 1500);
         });
       }}
