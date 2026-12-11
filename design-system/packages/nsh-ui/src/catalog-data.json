@@ -23744,6 +23744,10 @@
         "type": "((id: string, position: Point) => void) | undefined"
       },
       {
+        "name": "onTabLayout",
+        "type": "((id: string, frame: DocumentTabFrame) => void) | undefined"
+      },
+      {
         "name": "selectionIndicator",
         "type": "TabSelectionIndicator | undefined"
       },

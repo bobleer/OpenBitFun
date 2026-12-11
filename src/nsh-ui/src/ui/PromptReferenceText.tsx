@@ -24,7 +24,7 @@ function promptReferenceIcon(kind: PromptReference["kind"]): IconName {
     case "model":
       return "cpu";
     case "acp":
-      return "bot";
+      return "agent";
     default:
       return "code";
   }

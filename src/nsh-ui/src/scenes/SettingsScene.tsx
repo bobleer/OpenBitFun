@@ -527,6 +527,18 @@ import { Empty } from "../../../../design-system/packages/nsh-ui/src/feedback";
 import { FieldChoiceRow } from "../../../../design-system/packages/nsh-ui/src/formLayout";
 import { NavigationHeading, NavigationItem } from "../../../../design-system/packages/nsh-ui/src/navigation";
 import { applyAppearance, chooseAppearancePreset, currentAppearanceSelection, setFollowSystemAppearance } from "../themeStore";
+import { SIDEBAR_NAV_ENTRIES, sidebarNavEntryById } from "../sidebarNavigation";
+import {
+  clearSidebarPinsWriteIssue,
+  effectiveSidebarPins,
+  isSidebarPinsDefault,
+  moveSidebarItem,
+  pinSidebarItem,
+  resetSidebarPins,
+  sidebarPinsIssue,
+  sidebarPinsReadOnly,
+  unpinSidebarItem,
+} from "../sidebarNavigationStore";
 import { rendererAssets } from "../documentRenderers";
 import { designTokens } from "../generated/designTokens";
 // wave24-replica: MCP servers from the account that still need a secret here.
@@ -749,14 +761,21 @@ export const SETTINGS_PAGE_GROUPS: readonly SettingsPageGroup[] = [
         labelKey: "settings.page.appearance",
         descriptionKey: "settings.page.appearanceDesc",
         icon: "palette",
-        keywords: ["theme", "font", "size", "dark", "light", "content", "width", "外观", "主题", "配色", "字体", "字号", "深色", "暗黑", "浅色", "亮色", "内容宽度", "宽度"],
-        anchors: [],
+        keywords: [
+          "theme", "font", "size", "dark", "light", "content", "width",
+          "sidebar", "navigation", "pin", "pinned", "overview", "task board",
+          "外观", "主题", "配色", "字体", "字号", "深色", "暗黑", "浅色", "亮色", "内容宽度", "宽度",
+          "侧边栏", "导航", "导航栏", "固定", "排序", "首页", "任务看板",
+        ],
+        anchors: [
+          { id: "sidebar-navigation", labelKey: "settings.appearance.sidebarTitle" },
+        ],
       },
       {
         id: "input",
         labelKey: "settings.page.input",
         descriptionKey: "settings.page.inputDesc",
-        icon: "command",
+        icon: "keyboard",
         keywords: ["selection", "send", "queue", "btw", "输入", "选区", "发送", "队列", "顺便问"],
         anchors: [
           { id: "input", labelKey: "settings.section.input" },
@@ -776,7 +795,7 @@ export const SETTINGS_PAGE_GROUPS: readonly SettingsPageGroup[] = [
         id: "pet",
         labelKey: "settings.page.pet",
         descriptionKey: "settings.page.petDesc",
-        icon: "bot",
+        icon: "agent",
         keywords: ["pet", "companion", "desktop", "cards", "桌宠", "宠物", "桌面", "卡片"],
         // Listed everywhere; phones and browsers say "Desktop only" (wave22-p3).
         anchors: [],
@@ -3996,7 +4015,7 @@ function AcpSection() {
             {message => <FloatingNotice tone="danger" message={localizeHostError(message())} />}
           </If>
           <If when={acpSupported() === true && !acpListError() && acpClients().length === 0}>
-            <SettingsEmptyState icon="bot" message={tr("settings.acp.empty")} />
+            <SettingsEmptyState icon="agent" message={tr("settings.acp.empty")} />
           </If>
           <Each of={acpClients()} key={client => client.id}>
             {(client, index) => (
@@ -6391,10 +6410,162 @@ function AppearanceSection() {
       </If>
       <FontPreferencesSection />
       <If when={!settingsCompact()}>
+        <SidebarNavigationSection />
         <ContentWidthSection />
         <SessionPanelLayoutSection />
       </If>
     </View>
+  );
+}
+
+function SidebarNavigationSection() {
+  const pinnedIds = () => effectiveSidebarPins();
+  const readOnly = () => sidebarPinsReadOnly();
+  const available = () => SIDEBAR_NAV_ENTRIES.filter(entry => !pinnedIds().includes(entry.id));
+
+  return (
+    <SettingsGroup
+      id="sidebar-navigation"
+      title={tr("settings.appearance.sidebarTitle")}
+      description={tr("settings.appearance.sidebarDesc")}
+      notice={sidebarPinsIssue() === "write" ? tr("settings.appearance.sidebarSaveFailed") : ""}
+      onDismissNotice={clearSidebarPinsWriteIssue}
+      extra={
+        <Button
+          label={tr("settings.appearance.sidebarReset")}
+          variant="ghost"
+          size="sm"
+          accessibilityLabel="sidebar-nav-reset"
+          disabled={isSidebarPinsDefault()}
+          onPress={() => resetSidebarPins()}
+        />
+      }
+    >
+      <If when={readOnly()}>
+        <View style={{ paddingHorizontal: SETTINGS_ROW_INSET, paddingTop: space.md }}>
+          <InlineBanner tone="warning" message={tr("settings.appearance.sidebarReadFailed")} />
+        </View>
+      </If>
+      <View testID="sidebar-nav-pinned-list" accessibilityLabel={tr("settings.appearance.sidebarPinned")}>
+        <If
+          when={pinnedIds().length > 0}
+          else={
+            <View style={{ paddingHorizontal: SETTINGS_ROW_INSET, paddingVertical: space.md }}>
+              <Text style={textStyle("caption", { color: palette().textMuted })}>
+                {tr("settings.appearance.sidebarEmpty")}
+              </Text>
+            </View>
+          }
+        >
+          <Each of={pinnedIds()} key={id => id}>
+            {(id, index) => {
+              const entry = () => sidebarNavEntryById(id());
+              const name = () => {
+                const resolved = entry();
+                return resolved ? tr(resolved.labelKey) : tr("settings.appearance.sidebarUnknown", { id: id() });
+              };
+              const isUnknown = () => !entry();
+              return (
+                <View
+                  testID={`sidebar-nav-pinned-${id()}`}
+                  style={{
+                    position: "relative",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: space.sm,
+                    minHeight: controlHeight.md + space.sm,
+                    paddingHorizontal: SETTINGS_ROW_INSET,
+                    paddingVertical: space.sm,
+                  }}
+                >
+                  <If when={index() > 0}>
+                    <RowSeparator edge="top" />
+                  </If>
+                  <Icon
+                    name={entry()?.icon ?? "pin"}
+                    size={space.lg}
+                    color={isUnknown() ? palette().textMuted : palette().textSecondary}
+                  />
+                  <Text
+                    style={{
+                      ...textStyle("label", { color: isUnknown() ? palette().textMuted : palette().text }),
+                      flex: 1,
+                      minWidth: 0,
+                      numberOfLines: 1,
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {name()}
+                  </Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.hair, flexShrink: 0 }}>
+                    <IconButton
+                      icon="arrow-up"
+                      size="xs"
+                      tooltip={tr("settings.appearance.sidebarMoveUp", { name: name() })}
+                      accessibilityLabel={`sidebar-nav-up-${id()}`}
+                      disabled={readOnly() || index() === 0}
+                      onPress={() => moveSidebarItem(id(), -1)}
+                    />
+                    <IconButton
+                      icon="arrow-down"
+                      size="xs"
+                      tooltip={tr("settings.appearance.sidebarMoveDown", { name: name() })}
+                      accessibilityLabel={`sidebar-nav-down-${id()}`}
+                      disabled={readOnly() || index() >= pinnedIds().length - 1}
+                      onPress={() => moveSidebarItem(id(), 1)}
+                    />
+                    <IconButton
+                      icon="close"
+                      size="xs"
+                      tooltip={tr("settings.appearance.sidebarUnpin", { name: name() })}
+                      accessibilityLabel={`sidebar-nav-unpin-${id()}`}
+                      disabled={readOnly()}
+                      onPress={() => unpinSidebarItem(id())}
+                    />
+                  </View>
+                </View>
+              );
+            }}
+          </Each>
+        </If>
+      </View>
+      <View style={{ position: "relative", paddingHorizontal: SETTINGS_ROW_INSET, paddingVertical: space.md, gap: space.sm }}>
+        <RowSeparator edge="top" inset={0} />
+        <Text style={textStyle("caption", { color: palette().textSecondary })}>
+          {tr("settings.appearance.sidebarAvailable")}
+        </Text>
+        <If
+          when={available().length > 0}
+          else={
+            <Text style={textStyle("caption", { color: palette().textMuted })}>
+              {tr("settings.appearance.sidebarAllPinned")}
+            </Text>
+          }
+        >
+          <View
+            testID="sidebar-nav-available-list"
+            accessibilityLabel={tr("settings.appearance.sidebarAvailable")}
+            style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm, minWidth: 0 }}
+          >
+            <Each of={available()} key={entry => entry.id}>
+              {entry => (
+                <Button
+                  label={tr(entry().labelKey)}
+                  leadingIcon="plus"
+                  variant="outline"
+                  size="sm"
+                  testID={`sidebar-nav-add-${entry().id}`}
+                  accessibilityLabel={`sidebar-nav-add-${entry().id}`}
+                  tooltip={tr("settings.appearance.sidebarPin", { name: tr(entry().labelKey) })}
+                  disabled={readOnly()}
+                  onPress={() => pinSidebarItem(entry().id)}
+                />
+              )}
+            </Each>
+          </View>
+        </If>
+      </View>
+    </SettingsGroup>
   );
 }
 

@@ -148,6 +148,7 @@ export interface ButtonProps {
   loading?: boolean;
   expanded?: boolean;
   disabled?: boolean;
+  focusable?: boolean;
   tooltip?: string | JSX.Element;
   accessibilityLabel?: string;
   buttonRef?: (node: ViewRef | null) => void;
@@ -161,7 +162,7 @@ export function Button(props: ButtonProps) {
   return <UiTheme.Provider value={controlAppearance(props.surface)}>
     <LibraryButton label={props.label} testID={props.testID} variant={variant()}
       tone={props.variant === "danger" ? "danger" : props.tone} size={size()}
-      pill={props.pill} fullWidth={props.fullWidth} loading={props.loading} disabled={props.disabled} expanded={props.expanded}
+      pill={props.pill} fullWidth={props.fullWidth} loading={props.loading} disabled={props.disabled} focusable={props.focusable} expanded={props.expanded}
       leadingIcon={props.leadingIcon}
       trailingIcon={props.trailingIcon}
       tooltip={resolveTooltip(props.tooltip, props.label)} accessibilityLabel={props.accessibilityLabel}
@@ -188,6 +189,7 @@ export interface IconButtonProps {
   active?: boolean;
   loading?: boolean;
   disabled?: boolean;
+  focusable?: boolean;
   tooltip?: string | JSX.Element;
   accessibilityLabel?: string;
   testID?: string;
@@ -204,7 +206,7 @@ export function IconButton(props: IconButtonProps) {
     <LibraryIconButton label={props.accessibilityLabel ?? ""} name={props.icon}
       size={size()} boxSize={props.boxSize} iconSize={props.iconSize} iconColor={props.iconColor} shape={props.shape}
       variant={props.variant} tone={props.tone === "danger" ? "danger" : undefined} selected={props.active}
-      loading={props.loading} disabled={props.disabled} expanded={props.expanded} testID={props.testID}
+      loading={props.loading} disabled={props.disabled} focusable={props.focusable} expanded={props.expanded} testID={props.testID}
       buttonRef={node => { if (node) props.buttonRef?.(node); }}
       tooltip={resolveTooltip(props.tooltip)} hitSlop={touchSlop(box(), size() === "xs" ? 3 : undefined)}
       style={props.style} onPress={() => { dismissAllTooltips(); props.onPress(); }} />

@@ -320,7 +320,7 @@ function pageMenuItems(): DropdownMenuItem[] {
     id: `page-${page.label}`,
     label: pageTitle(page),
     hint: isAgentPage(page) ? tr("browser.agentPage") : tr("browser.yourPage"),
-    icon: isAgentPage(page) ? ("bot" as const) : ("globe" as const),
+    icon: isAgentPage(page) ? ("agent" as const) : ("globe" as const),
     active: page.label === presented,
     accessibilityLabel: `browser-page-option-${page.label}`,
     onSelect: () => void presentBrowserPage(page.label),

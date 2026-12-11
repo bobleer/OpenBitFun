@@ -291,7 +291,7 @@ function BotCard(props: { item: AgentCatalogItem }) {
     >
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.sm, minWidth: 0 }}>
         <View style={{ height: textLineHeight(14, 1.35), justifyContent: "center", flexShrink: 0 }}>
-          <Icon name={props.item.kind === "subagent" ? "sparkles" : "bot"} size={16} color={palette().textSecondary} />
+          <Icon name={props.item.kind === "subagent" ? "sparkles" : "agent"} size={16} color={palette().textSecondary} />
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: space.hair }}>
           <Text
@@ -340,7 +340,7 @@ const capabilityCopy = {
   },
   subagents: {
     title: "agents.parentSubagentsTitle", description: "agents.parentSubagentsHint",
-    discard: "agents.subagentsDiscardConfirm", icon: "bot", id: "mode-subagents",
+    discard: "agents.subagentsDiscardConfirm", icon: "agent", id: "mode-subagents",
   },
 } as const satisfies Record<AgentCapability, {
   title: MessageKey;
@@ -1256,7 +1256,7 @@ export function AgentsScene(props: { embedded?: boolean }) {
 
           <If when={!agentsLoading() && filteredAgents().length === 0}>
             <StudioEmpty
-              icon="bot"
+              icon="agent"
               message={hasActiveFilter() ? tr("agents.emptyFilteredTitle") : tr("agents.emptyTitle")}
               detail={hasActiveFilter() ? tr("agents.emptyFilteredSubtitle") : tr("agents.emptySubtitle")}
               action={

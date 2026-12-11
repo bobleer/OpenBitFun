@@ -565,7 +565,7 @@ export function defaultWorkspaceIcon(
   open = false,
 ): IconName {
   const kind = (workspace.kind ?? workspace.workspaceKind ?? "").toLowerCase();
-  if (kind.includes("assistant")) return "bot";
+  if (kind.includes("assistant")) return "agent";
   if (
     kind === "remote" ||
     kind.includes("ssh") ||

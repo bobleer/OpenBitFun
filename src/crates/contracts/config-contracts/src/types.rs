@@ -915,6 +915,11 @@ pub struct AppearanceConfig {
     /// default). Absent from documents that never set it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_width: Option<u32>,
+    /// Ordered IDs of pinned top-level entries in the left navigation bar
+    /// (`None`: the UI's default). Absent from documents that never set it.
+    /// Unknown non-empty IDs are preserved across versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_pinned_items: Option<Vec<String>>,
 }
 
 impl Default for AppearanceConfig {
@@ -922,6 +927,7 @@ impl Default for AppearanceConfig {
         Self {
             selection: "system".to_string(),
             content_width: None,
+            sidebar_pinned_items: None,
         }
     }
 }
@@ -2995,24 +3001,47 @@ mod tests {
         let mut legacy = serde_json::to_value(super::GlobalConfig::default()).unwrap();
         let app = legacy["app"].as_object_mut().unwrap();
         assert!(app.remove("account_sync").is_some());
-        // An older document has no content width either.
+        // An older document has no content width or sidebar pins either.
         assert!(legacy["appearance"].get("content_width").is_none());
+        assert!(legacy["appearance"].get("sidebar_pinned_items").is_none());
         legacy["appearance"] = serde_json::json!({ "selection": "openbitfun-dark" });
         let read: super::GlobalConfig = serde_json::from_value(legacy).unwrap();
         assert!(read.app.account_sync.enabled);
         assert_eq!(read.appearance.content_width, None);
+        assert_eq!(read.appearance.sidebar_pinned_items, None);
         assert_eq!(read.appearance.selection, "openbitfun-dark");
 
         let mut saved = serde_json::to_value(&read).unwrap();
+        assert!(saved["appearance"].get("sidebar_pinned_items").is_none());
         assert_eq!(
             saved["app"]["account_sync"],
             serde_json::json!({ "enabled": true })
         );
         saved["app"]["account_sync"] = serde_json::json!({ "enabled": false, "future": 1 });
         saved["appearance"]["content_width"] = serde_json::json!(880);
+        saved["appearance"]["sidebar_pinned_items"] =
+            serde_json::json!(["builtin.task-board", "builtin.future-scene"]);
         let read: super::GlobalConfig = serde_json::from_value(saved).unwrap();
         assert!(!read.app.account_sync.enabled);
         assert_eq!(read.appearance.content_width, Some(880));
+        assert_eq!(
+            read.appearance.sidebar_pinned_items,
+            Some(vec![
+                "builtin.task-board".to_string(),
+                "builtin.future-scene".to_string(),
+            ])
+        );
+
+        // An explicit empty list round-trips as `Some([])` rather than unset `None`.
+        let mut empty_pins = serde_json::to_value(&read).unwrap();
+        empty_pins["appearance"]["sidebar_pinned_items"] = serde_json::json!([]);
+        let read_empty: super::GlobalConfig = serde_json::from_value(empty_pins).unwrap();
+        assert_eq!(read_empty.appearance.sidebar_pinned_items, Some(vec![]));
+        let saved_empty = serde_json::to_value(&read_empty).unwrap();
+        assert_eq!(
+            saved_empty["appearance"]["sidebar_pinned_items"],
+            serde_json::json!([])
+        );
     }
 
     #[test]

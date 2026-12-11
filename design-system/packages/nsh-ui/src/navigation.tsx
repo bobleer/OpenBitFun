@@ -148,9 +148,16 @@ export interface DocumentTab {
   trailing?: JSX.Element;
 }
 
+export interface DocumentTabFrame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface TabSelectionIndicator {
   ready: () => boolean;
-  recordFrame: (id: string, frame: { x: number; y: number; width: number; height: number }) => void;
+  recordFrame: (id: string, frame: DocumentTabFrame) => void;
   view: JSX.Element;
 }
 
@@ -181,6 +188,7 @@ export function DocumentTabs(props: {
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
   onContextMenu?: (id: string, position: Point) => void;
+  onTabLayout?: (id: string, frame: DocumentTabFrame) => void;
   selectionIndicator?: TabSelectionIndicator;
   trailingAction?: JSX.Element;
 }) {
@@ -219,23 +227,24 @@ export function DocumentTabs(props: {
         <View onMouseEnter={() => hoveredId.set(id)} onMouseLeave={clearHover}
           onMouseUp={onMiddleClick(() => props.onClose(id))}
           onContextMenu={props.onContextMenu ? event => props.onContextMenu?.(id, event.pagePosition) : undefined}
-          onLayout={props.selectionIndicator ? event => props.selectionIndicator?.recordFrame(id, {
-            x: event.bounds.origin.x, y: event.bounds.origin.y,
-            width: event.bounds.size.width, height: event.bounds.size.height,
-          }) : undefined}
+          onLayout={props.selectionIndicator || props.onTabLayout ? event => {
+            const frame: DocumentTabFrame = {
+              x: event.bounds.origin.x, y: event.bounds.origin.y,
+              width: event.bounds.size.width, height: event.bounds.size.height,
+            };
+            props.selectionIndicator?.recordFrame(id, frame);
+            props.onTabLayout?.(id, frame);
+          } : undefined}
           style={{
             position: "relative", flexDirection: "row", alignItems: "center",
             width: size() * 5, height: size(),
             borderRadius: pillRadius(), borderCurve: "continuous",
             backgroundColor: active() && !capsuleReady() ? token("color.selection.surface") : "transparent",
             flexShrink: 0,
-            transitionProperty: "background-color, transform",
-            transitionDuration: 140,
           }}
           hoverStyle={active() ? undefined : { backgroundColor: token("color.action.neutral.surface") }}>
           <Tab selected={active()} testID={id} accessibilityLabel={item().label}
             tooltip={item().label} onPress={() => props.onSelect(id)} focusVisibleStyle={focusPaint()}
-            activeStyle={{ transform: [{ scale: 0.98 }] }}
             style={{ position: "relative", flex: 1, minWidth: 0, height: "100%", flexDirection: "row",
               borderRadius: pillRadius(), cursor: "pointer" }}>
             <View
@@ -264,8 +273,6 @@ export function DocumentTabs(props: {
             alignItems: "center", justifyContent: "center",
             opacity: showClose() ? 1 : 0,
             pointerEvents: showClose() ? "auto" : "none",
-            transitionProperty: "opacity",
-            transitionDuration: 140,
           }}>
             <IconButton label={item().closeLabel} name="xmark"
               size={actionSize()} iconSize={sizeToken("control.tabGroup.itemIconSizeSm")} shape="circle"

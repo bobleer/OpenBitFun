@@ -584,7 +584,7 @@ function CompanionsRail() {
           </If>
           <If when={!assistantsLoading() && assistants().length === 0}>
             <StudioEmpty
-              icon={assistantsError() ? "alert-circle" : "bot"}
+              icon={assistantsError() ? "alert-circle" : "agent"}
               tone={assistantsError() ? "danger" : "neutral"}
               message={
                 assistantsError()
@@ -698,7 +698,7 @@ function AssistantLibraryList() {
         </If>
         <If when={!assistantsLoading() && assistants().length === 0}>
           <StudioEmpty
-            icon={assistantsError() ? "alert-circle" : "bot"}
+            icon={assistantsError() ? "alert-circle" : "agent"}
             tone={assistantsError() ? "danger" : "neutral"}
             message={assistantsError() ? tr("assistants.unavailableTitle") : tr("assistants.noneYetTitle")}
             detail={assistantsError() ? localizeHostError(assistantsError()) : tr("assistants.noneYetSubtitle")}

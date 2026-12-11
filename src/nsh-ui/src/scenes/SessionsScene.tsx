@@ -272,6 +272,7 @@ import {
   fleetModelGroups,
   fleetModelText,
   formatContextLengthLabel,
+  isAutomaticReasoning,
   isCustomContextLength,
   isReasoningLoadingForModel,
   modelChangePending,
@@ -280,11 +281,13 @@ import {
   modelTextForSession,
   parseContextLengthInput,
   reasoningChoicesForModel,
+  reasoningEffort,
   reasoningIdForSession,
   reasoningLabelForSession,
   reasoningPresetLabel,
   refreshFleetModels,
   type FleetModelsDevice,
+  type ReasoningChoice,
   type SessionModelTarget,
   ensureReasoningLoaded,
   modelPickerOpen,
@@ -295,21 +298,25 @@ import { ensureSendPolicy, midTurnSendPolicy } from "../sendPolicyStore";
 import { runAfterInitialHydration } from "../startupScheduler";
 import {
   type AgentChoice,
-  agentAgents,
   agentCatalogNotice,
   agentChoices,
-  agentExternalChoices,
   agentIdsMatch,
   agentDescription,
   agentLabel,
+  agentPickerHidden,
   agentPickerLocked,
   agentNotice,
   agentPickerOpen,
-  agentProfiles,
   chooseAgentMode,
   ensureAgentModes,
+  isAssistantSessionContext,
   isAcpAgentType,
+  loadAgentModesForTarget,
+  partitionAgentChoices,
   reloadAgentModes,
+  reloadAgentModesForTarget,
+  secondaryAgentCatalogNotice,
+  secondaryAgentChoices,
 } from "../agentModeStore";
 import {
   acpCommandsForSession,
@@ -481,9 +488,11 @@ import {
 import {
   compactLayout,
   componentAppearance,
+  concentricRadius,
   controlHeight,
   elevationShadow,
   fontMono,
+  inputFontSans,
   layout,
   palette,
   radii,
@@ -708,7 +717,16 @@ const threadMenuAnchor = signal<ViewRef | null>(null);
 const composerCardAnchor = signal<ViewRef | null>(null);
 const secondaryComposerCardAnchor = signal<ViewRef | null>(null);
 const btwComposerCardAnchor = signal<ViewRef | null>(null);
+type AgentPickerTarget = {
+  pane: 0 | 1 | "btw";
+  sessionId: () => string | null;
+  deviceId?: () => string;
+  workspaceId?: () => string | null;
+  locked: () => boolean;
+};
+
 const agentPickerAnchor = signal<ViewRef | null>(null);
+const agentPickerTarget = signal<AgentPickerTarget | null>(null);
 const composerModelAnchor = signal<ViewRef | null>(null);
 const secondaryComposerModelAnchor = signal<ViewRef | null>(null);
 const btwComposerModelAnchor = signal<ViewRef | null>(null);
@@ -919,6 +937,7 @@ function closePickers(except?: "model" | "agent" | "actions"): void {
   }
   if (except !== "agent") {
     agentPickerOpen.set(false);
+    agentPickerTarget.set(null);
     agentPickerPlacement.set("top");
   }
   if (except !== "actions") {
@@ -5878,7 +5897,7 @@ function slashPickerRowContent(row: SlashPickerRow): { id: string; icon: IconNam
     case "acp":
       return {
         id: "slash-acp-" + row.item.name,
-        icon: "bot",
+        icon: "agent",
         title: "/" + row.item.name + (row.item.inputHint ? ` ${row.item.inputHint}` : ""),
         subtitle: row.item.description || "",
       };
@@ -6478,11 +6497,13 @@ function SlashCommandsUnavailable(props: { placement: Placement; dismiss: () => 
   );
 }
 
-function usePopoverRowReveal(selected: () => boolean) {
+function usePopoverRowReveal(selected: () => boolean, axis: "vertical" | "horizontal" = "vertical") {
   let rowRef: ViewRef | null = null;
   let laidOut = false;
   const revealSelected = () => {
-    if (selected() && laidOut) rowRef?.reveal({ vertical: "nearest", animated: false });
+    if (selected() && laidOut) {
+      rowRef?.reveal(axis === "horizontal" ? { horizontal: "nearest", animated: false } : { vertical: "nearest", animated: false });
+    }
   };
   effect(revealSelected);
   return {
@@ -6674,12 +6695,22 @@ const mentionSourceRows = [
   { id: "workspaces", label: "sessions.mentionWorkspaces", icon: "folder-open" },
   { id: "devices", label: "sessions.mentionDevices", icon: "laptop" },
   { id: "models", label: "sessions.mentionModels", icon: "cpu" },
-  { id: "acp", label: "sessions.mentionAcp", icon: "bot" },
+  { id: "acp", label: "sessions.mentionAcp", icon: "agent" },
   { id: "skills", label: "sessions.slashSkillsSection", icon: "sparkles" },
   { id: "mcp", label: "sessions.mentionMcp", icon: "plug" },
   { id: "sessions", label: "sessions.mentionSessions", icon: "message-circle" },
   { id: "images", label: "chat.attach.pickImages", icon: "image" },
 ] as const;
+
+const mentionInlineTabs: ReadonlyArray<{ value: MentionSource; label: MessageKey; testID: string }> = [
+  { value: "all", label: "common.all", testID: "mention-source-all" },
+  { value: "folders", label: "sessions.mentionFolders", testID: "mention-source-folders" },
+  { value: "files", label: "sessions.mentionFiles", testID: "mention-source-files" },
+  ...mentionSourceRows
+    .filter((row): row is Exclude<typeof mentionSourceRows[number], { id: "images" | "files" }> =>
+      row.id !== "images" && row.id !== "files")
+    .map(row => ({ value: row.id, label: row.label, testID: `mention-source-${row.id}` })),
+];
 
 function mentionHitIcon(hit: MentionHit): IconName {
   switch (hit.prompt?.kind) {
@@ -6694,7 +6725,7 @@ function mentionHitIcon(hit: MentionHit): IconName {
     case "models":
       return "cpu";
     case "acp":
-      return "bot";
+      return "agent";
     default:
       return hit.session ? "message-circle" : hit.directory ? "folder" : "file-code";
   }
@@ -6759,10 +6790,22 @@ function insertHighlightedMention(): boolean {
   return true;
 }
 
+function cycleMentionTab(delta: 1 | -1): void {
+  if (!mentionOpen() || !mentionInline() || !mentionOwnerCurrent()) return;
+  const current = mentionSource();
+  const idx = mentionInlineTabs.findIndex(tab => tab.value === current);
+  const nextIndex = idx < 0 ? 0 : (idx + delta + mentionInlineTabs.length) % mentionInlineTabs.length;
+  const next = mentionInlineTabs[nextIndex];
+  if (!next) return;
+  if (mentionBrowseDir()) mentionBrowseDir.set("");
+  selectMentionSource(next.value);
+  mentionSelectedIndex.set(0);
+}
+
 function handleMentionKeyNavigation(key: string): void {
   if (!mentionOpen()) return;
-  if (key === "Tab" && mentionInline()) {
-    insertHighlightedMention();
+  if ((key === "Tab" || key === "Shift-Tab") && mentionInline()) {
+    cycleMentionTab(key === "Shift-Tab" ? -1 : 1);
     return;
   }
   const hits = mentionHits();
@@ -7248,7 +7291,6 @@ interface ContextBreakdownSegment {
   id: "systemRules" | "toolsSkills" | "summary" | "conversation";
   label: string;
   tokens: number;
-  widthPct: number;
   color: string;
   opacity?: number;
 }
@@ -7256,11 +7298,16 @@ interface ContextBreakdownSegment {
 function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popoverContextUsage>>; placement: Placement; align: "start" | "end" }) {
   const motion = usePopoverMotion(() => props.placement, props.align, closeContextPopover);
   const compacting = signal(false);
+  const hoveredSegmentId = signal<ContextBreakdownSegment["id"] | null>(null);
   const target = computed(() => resolveContextTarget());
   const targetKey = () => {
     const t = target();
     return t.sessionId ? sessionKey(t.sessionId, t.route?.target) : null;
   };
+  effect(() => {
+    targetKey();
+    hoveredSegmentId.set(null);
+  });
   const composition = computed(() => {
     const state = contextCompositionState();
     return state.sessionKey === targetKey() ? state : null;
@@ -7270,10 +7317,10 @@ function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popov
     const r = ratio() ?? 0;
     return r > 0.9 ? palette().danger : r > 0.75 ? palette().warning : palette().accent;
   };
-  const segments = computed<ContextBreakdownSegment[]>(() => {
+  const segmentMeter = computed<{ segments: ContextBreakdownSegment[]; filledPct: number }>(() => {
     const b = composition()?.breakdown;
-    if (!b) return [];
-    const candidates: Array<Omit<ContextBreakdownSegment, "widthPct">> = [
+    if (!b) return { segments: [], filledPct: 0 };
+    const candidates: ContextBreakdownSegment[] = [
       {
         id: "systemRules",
         label: tr("chat.context.segmentSystemRules"),
@@ -7300,15 +7347,16 @@ function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popov
         color: palette().accent,
       },
     ];
-    const raw = candidates.filter(seg => seg.tokens > 0);
-    if (raw.length === 0) return [];
-    const total = raw.reduce((sum, seg) => sum + seg.tokens, 0);
+    const active = candidates.filter(seg => seg.tokens > 0);
+    if (active.length === 0) return { segments: [], filledPct: 0 };
+    const total = active.reduce((sum, seg) => sum + seg.tokens, 0);
     const denom = Math.max(props.usage.max ?? b.contextWindow ?? total, total, 1);
-    const rawPcts = raw.map(seg => Math.max(1.8, (seg.tokens / denom) * 100));
-    const sumPct = rawPcts.reduce((a, c) => a + c, 0);
-    const scale = sumPct > 100 ? 100 / sumPct : 1;
-    return raw.map((seg, i) => ({ ...seg, widthPct: Number((rawPcts[i]! * scale).toFixed(2)) }));
+    const rawPct = (total / denom) * 100;
+    const minPct = Math.min(100, Math.max(2, active.length * 1.6));
+    const filledPct = Number(Math.min(100, Math.max(minPct, rawPct)).toFixed(2));
+    return { segments: active, filledPct };
   });
+  const segments = () => segmentMeter().segments;
   const canCompact = () => {
     const t = target();
     return Boolean(t.sessionId) && !t.isBtw && !t.isAcp;
@@ -7378,14 +7426,14 @@ function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popov
       <If when={segments().length > 0 || ratio() !== null}>
         <View
           testID="context-usage-meter"
+          onMouseLeave={() => hoveredSegmentId.set(null)}
           style={{
-            height: 4,
+            height: 6,
             width: "100%",
             borderRadius: radii.pill,
             backgroundColor: palette().surfaceTertiary,
             overflow: "hidden",
             flexDirection: "row",
-            gap: 2,
           }}
         >
           <If
@@ -7401,68 +7449,122 @@ function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popov
               />
             }
           >
-            <Each of={segments()} key={seg => seg.id}>
-              {seg => (
-                <View
-                  style={{
-                    height: "100%",
-                    width: `${seg().widthPct}%`,
-                    borderRadius: radii.pill,
-                    backgroundColor: seg().color,
-                    opacity: seg().opacity ?? 1,
-                  }}
-                />
-              )}
-            </Each>
+            <View
+              testID="context-usage-meter-fill"
+              style={{
+                height: "100%",
+                width: `${segmentMeter().filledPct}%`,
+                borderRadius: radii.pill,
+                overflow: "hidden",
+                flexDirection: "row",
+                gap: 1,
+              }}
+            >
+              <Each of={segments()} key={seg => seg.id}>
+                {seg => {
+                  const focused = () => hoveredSegmentId() === seg().id;
+                  const dimmed = () => hoveredSegmentId() !== null && hoveredSegmentId() !== seg().id;
+                  return (
+                    <View
+                      testID={`context-meter-seg-${seg().id}`}
+                      accessibilityState={{ selected: focused() }}
+                      hitSlop={4}
+                      onMouseEnter={() => hoveredSegmentId.set(seg().id)}
+                      onMouseLeave={() => { if (hoveredSegmentId() === seg().id) hoveredSegmentId.set(null); }}
+                      style={{
+                        height: "100%",
+                        flexGrow: seg().tokens,
+                        flexShrink: 1,
+                        flexBasis: 0,
+                        minWidth: 1,
+                        backgroundColor: seg().color,
+                        opacity: dimmed() ? 0.24 : focused() ? 1 : (seg().opacity ?? 1),
+                        cursor: "pointer",
+                        ...paintTransition(MOTION_DURATION.fast),
+                      }}
+                    />
+                  );
+                }}
+              </Each>
+            </View>
           </If>
         </View>
       </If>
 
       <If when={segments().length > 0}>
-        <View testID="context-breakdown-list" style={{ gap: space.chip }}>
+        <View
+          testID="context-breakdown-list"
+          onMouseLeave={() => hoveredSegmentId.set(null)}
+          style={{ gap: space.hair }}
+        >
           <Each of={segments()} key={seg => seg.id}>
-            {seg => (
-              <View
-                testID={`context-breakdown-${seg().id}`}
-                style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space.chip + 1, flex: 1, minWidth: 0 }}>
-                  <View
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: radii.pill,
-                      backgroundColor: seg().color,
-                      opacity: seg().opacity ?? 1,
-                      flexShrink: 0,
-                    }}
-                  />
-                  <Text
-                    style={{
-                      color: palette().textMuted,
-                      fontSize: textSize(12),
-                      lineHeight: textLineHeight(12, 1.35),
-                      numberOfLines: 1,
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {seg().label}
-                  </Text>
-                </View>
-                <Text
+            {seg => {
+              const focused = () => hoveredSegmentId() === seg().id;
+              const dimmed = () => hoveredSegmentId() !== null && hoveredSegmentId() !== seg().id;
+              return (
+                <View
+                  testID={`context-breakdown-${seg().id}`}
+                  accessibilityState={{ selected: focused() }}
+                  onMouseEnter={() => hoveredSegmentId.set(seg().id)}
+                  onMouseLeave={() => { if (hoveredSegmentId() === seg().id) hoveredSegmentId.set(null); }}
                   style={{
-                    color: palette().textSecondary,
-                    fontSize: textSize(11),
-                    lineHeight: textLineHeight(11, 1.35),
-                    fontFamily: fontMono(),
-                    fontVariant: ["tabular-nums"],
-                    flexShrink: 0,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: space.sm,
+                    marginHorizontal: -space.xs,
+                    paddingHorizontal: space.xs,
+                    paddingVertical: 3,
+                    borderRadius: radii.sm,
+                    borderCurve: "continuous",
+                    backgroundColor: focused() ? palette().surfaceSubtle : "transparent",
+                    opacity: dimmed() ? 0.45 : 1,
+                    cursor: "pointer",
+                    userSelect: "none",
+                    ...paintTransition(MOTION_DURATION.fast),
                   }}
                 >
-                  {formatTokens(seg().tokens)}
-                </Text>
-              </View>
-            )}
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.chip + 1, flex: 1, minWidth: 0 }}>
+                    <View
+                      style={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: radii.pill,
+                        backgroundColor: seg().color,
+                        opacity: focused() ? 1 : (seg().opacity ?? 1),
+                        flexShrink: 0,
+                        ...paintTransition(MOTION_DURATION.fast),
+                      }}
+                    />
+                    <Text
+                      style={{
+                        color: focused() ? palette().text : palette().textMuted,
+                        fontSize: textSize(12),
+                        lineHeight: textLineHeight(12, 1.35),
+                        fontWeight: focused() ? "500" : "400",
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {seg().label}
+                    </Text>
+                  </View>
+                  <Text
+                    style={{
+                      color: focused() ? palette().text : palette().textSecondary,
+                      fontSize: textSize(11),
+                      lineHeight: textLineHeight(11, 1.35),
+                      fontWeight: focused() ? "500" : "400",
+                      fontFamily: fontMono(),
+                      fontVariant: ["tabular-nums"],
+                      flexShrink: 0,
+                    }}
+                  >
+                    {formatTokens(seg().tokens)}
+                  </Text>
+                </View>
+              );
+            }}
           </Each>
         </View>
       </If>
@@ -7677,7 +7779,7 @@ function composerPlusItems(compact: boolean): DropdownMenuItem[] {
       onSelect: fromPlus(() => openMention()),
     },
     {
-      id: "composer-acp", icon: "bot", label: tr("sessions.delegateAcp"), accessibilityLabel: "composer-acp",
+      id: "composer-acp", icon: "agent", label: tr("sessions.delegateAcp"), accessibilityLabel: "composer-acp",
       onSelect: fromPlus(() => openMention(undefined, "acp")),
     },
     {
@@ -7707,22 +7809,25 @@ function composerPlusItems(compact: boolean): DropdownMenuItem[] {
       }),
     });
   }
-  if (compact) {
-    const agentLocked = agentPickerLocked();
+  if (compact && !agentPickerHidden()) {
     items.push({
       id: "agent",
       icon: agentModeIcon(agentTypeOf(activeSessionId())),
       label: tr("sessions.agentLabel", { name: agentLabel(agentTypeOf(activeSessionId())) }),
       separator: true,
-      disabled: agentLocked,
       accessibilityLabel: "agent-picker",
-      onSelect: agentLocked
-        ? undefined
-        : fromPlus(() => {
-            agentPickerAnchor.set(composerPlusAnchor());
-            closePickers("agent");
-            agentPickerOpen.set(true);
-          }),
+      onSelect: fromPlus(() => {
+        openAgentPickerFor(
+          {
+            pane: 0,
+            sessionId: activeSessionId,
+            deviceId: activeSessionDevice,
+            workspaceId: activeWorkspaceId,
+            locked: agentPickerLocked,
+          },
+          composerPlusAnchor(),
+        );
+      }),
     });
   }
   return items;
@@ -8336,7 +8441,7 @@ function SessionComposer(props: SessionComposerProps) {
   const mentionPaneId = props.pane === "btw" ? "btw" : props.pane === 1 ? "secondary" : "primary";
   const pickerOpen = () => Boolean(slash && !localComposing() && (
     (slash.visible() && slash.rows().length) ||
-    (mentionOpen() && mentionInline() && mentionHits().length > 0 && mentionPane() === mentionPaneId)
+    (mentionOpen() && mentionInline() && mentionPane() === mentionPaneId)
   ));
   const pickerDrillOpen = () => Boolean(
     !localComposing() &&
@@ -8607,9 +8712,11 @@ function SessionComposer(props: SessionComposerProps) {
               </View>
               <If when={!collapseInline() && props.showAgentPicker !== false}>
                 <AgentPickerTrigger
+                  pane={props.pane}
                   compact={isTouch}
                   sessionId={props.pane === "btw" ? () => currentSideQuestionParent()?.sessionId ?? null : props.sessionId}
                   deviceId={props.deviceId}
+                  workspaceId={props.workspaceId}
                   locked={props.agentLocked}
                   accessibilityLabel={props.agentAccessibilityLabel}
                   onFocusPane={props.onFocusPane}
@@ -8733,7 +8840,7 @@ function ComposerOverlays() {
         </PopupOverlay>
       </PopupPresence>
 
-      <PopupPresence when={agentPickerOpen() && !agentPickerLocked()}>
+      <PopupPresence when={agentPickerOpen() && !isAgentPickerTargetHidden()}>
         <PopupOverlay
           anchor={agentPickerAnchor()}
           placement="top"
@@ -8853,7 +8960,16 @@ function SessionPaneShell(props: {
 function ComposerDock() {
   primarySlash.mount();
   effect(() => {
-    if (agentPickerLocked()) agentPickerOpen.set(false);
+    if (!agentPickerOpen()) return;
+    const target = agentPickerTarget();
+    if (
+      isAgentPickerTargetHidden() ||
+      (target?.pane === 1 && !splitPaneOpen()) ||
+      (target?.pane === "btw" && !sideQuestionOpen())
+    ) {
+      agentPickerOpen.set(false);
+      agentPickerTarget.set(null);
+    }
   });
   cleanup(runAfterInitialHydration(() => {
     ensureModelsLoaded();
@@ -8990,7 +9106,7 @@ function ComposerDock() {
         quickActionsAnchor.set(el);
       }}
       plusItems={compact => composerPlusItems(compact && !followed()).filter(item => !followed() || item.id !== "actions")}
-      showAgentPicker={!followed()}
+      showAgentPicker={!followed() && !agentPickerHidden()}
       showModelPicker={!followed()}
       showReasoning={!followed()}
       showPermissionShield={!followed()}
@@ -9143,112 +9259,142 @@ function ComposerDock() {
   );
 }
 
+function isSecondaryAssistantMode(): boolean {
+  return isAssistantSessionContext({
+    workspace: secondaryWorkspaceRecord(),
+    sessionId: secondarySessionId(),
+    deviceId: secondarySessionDevice(),
+  });
+}
+
+function isBtwAssistantMode(): boolean {
+  const parent = currentSideQuestionParent();
+  return isAssistantSessionContext({
+    workspace: btwParentWorkspaceRecord(),
+    sessionId: parent?.sessionId ?? null,
+    deviceId: parent?.deviceId ?? "",
+  });
+}
+
+function isAgentPickerTargetHidden(): boolean {
+  const pane = agentPickerTarget()?.pane ?? 0;
+  if (pane === 1) return isSecondaryAssistantMode();
+  if (pane === "btw") return isBtwAssistantMode();
+  return agentPickerHidden();
+}
+
+function agentPickerTargetWorkspacePath(target: AgentPickerTarget): string | undefined {
+  if (target.pane === 1) return secondaryWorkspaceRoot() || undefined;
+  if (target.pane === "btw") {
+    return currentSideQuestionParent()?.workspacePath || btwParentWorkspaceRecord()?.rootPath || undefined;
+  }
+  return activeWorkspaceRoot() || undefined;
+}
+
+function agentPickerUsesAlternateCatalog(target: AgentPickerTarget | null): boolean {
+  if (!target || target.pane === 0) return false;
+  const wsId = target.workspaceId?.() ?? null;
+  if (!wsId) return false;
+  const dev = target.deviceId?.() ?? "";
+  return wsId !== activeWorkspaceId() || dev !== activeSessionDevice();
+}
+
+function openAgentPickerFor(target: AgentPickerTarget, anchor: ViewRef | null): void {
+  agentPickerAnchor.set(anchor);
+  agentPickerTarget.set(target);
+  closePickers("agent");
+  if (agentPickerUsesAlternateCatalog(target)) {
+    const wsId = target.workspaceId?.();
+    if (wsId) {
+      void loadAgentModesForTarget({
+        workspaceId: wsId,
+        workspacePath: agentPickerTargetWorkspacePath(target),
+        sessionId: target.sessionId(),
+        deviceId: target.deviceId?.() || undefined,
+      });
+    }
+  }
+  agentPickerOpen.set(true);
+}
+
 function AgentPickerTrigger(props: {
+  pane: 0 | 1 | "btw";
   compact: () => boolean;
   sessionId?: () => string | null;
   deviceId?: () => string;
+  workspaceId?: () => string | null;
   locked?: () => boolean;
   accessibilityLabel?: string;
   onFocusPane?: () => void;
 }) {
   let triggerRef: ViewRef | null = null;
+  const sessionId = props.sessionId ?? activeSessionId;
   const locked = props.locked ?? agentPickerLocked;
-  const modeType = () => agentTypeOf((props.sessionId ?? activeSessionId)(), props.deviceId?.());
+  const modeType = () => agentTypeOf(sessionId(), props.deviceId?.());
   const label = props.accessibilityLabel ?? "agent-picker";
+  const openHere = () => agentPickerOpen() && (agentPickerTarget()?.pane ?? 0) === props.pane;
   return (
-    <If
-      when={locked()}
-      else={
-        <View
-          ref={el => {
-            triggerRef = el;
-            if (!props.onFocusPane) agentPickerAnchor.set(el);
-          }}
-          role="button"
-          accessibilityLabel={label}
-          onPress={() => {
-            props.onFocusPane?.();
-            agentPickerAnchor.set(triggerRef);
-            const next = !agentPickerOpen();
-            closePickers(next ? "agent" : undefined);
-            agentPickerOpen.set(next);
-          }}
-          style={{
-            height: COMPOSER_CONTROL_HEIGHT,
-            minWidth: 0,
-            flexShrink: 1,
-            maxWidth: props.compact() ? 128 : 160,
-            paddingHorizontal: space.sm + 2,
-            borderRadius: radii.pill,
-            backgroundColor: agentPickerOpen() ? palette().surfaceSubtle : "transparent",
-            flexDirection: "row",
-            alignItems: "center",
-            gap: space.chip,
-            cursor: "pointer",
-            userSelect: "none",
-            ...pressTransition(MOTION_DURATION.fast),
-          }}
-          hoverStyle={{
-            backgroundColor: palette().surfaceSubtle,
-          }}
-          activeStyle={tactileActiveStyle(0.96)}
-          focusVisibleStyle={focusRingStyle(-1)}
-        >
-          <Icon name={agentModeIcon(modeType())} size={14} color={agentPickerOpen() ? palette().accent : palette().textMuted} />
-          <Text
-            style={{
-              flexShrink: 1,
-              minWidth: 0,
-              color: palette().textSecondary,
-              fontSize: textSize(13),
-              lineHeight: textLineHeight(13, 1.3),
-              fontWeight: "500",
-              numberOfLines: 1,
-              textOverflow: "ellipsis",
-            }}
-          >
-            {agentLabel(modeType())}
-          </Text>
-        </View>
-      }
+    <View
+      ref={el => {
+        triggerRef = el;
+        if (props.pane === 0) agentPickerAnchor.set(el);
+      }}
+      role="button"
+      accessibilityLabel={label}
+      onPress={() => {
+        props.onFocusPane?.();
+        if (openHere()) {
+          closePickers();
+          return;
+        }
+        openAgentPickerFor(
+          {
+            pane: props.pane,
+            sessionId,
+            deviceId: props.deviceId,
+            workspaceId: props.workspaceId,
+            locked,
+          },
+          triggerRef,
+        );
+      }}
+      style={{
+        height: COMPOSER_CONTROL_HEIGHT,
+        minWidth: 0,
+        flexShrink: 1,
+        maxWidth: props.compact() ? 128 : 160,
+        paddingHorizontal: space.sm + 2,
+        borderRadius: radii.pill,
+        backgroundColor: openHere() ? palette().surfaceSubtle : "transparent",
+        flexDirection: "row",
+        alignItems: "center",
+        gap: space.chip,
+        cursor: "pointer",
+        userSelect: "none",
+        ...pressTransition(MOTION_DURATION.fast),
+      }}
+      hoverStyle={{
+        backgroundColor: palette().surfaceSubtle,
+      }}
+      activeStyle={tactileActiveStyle(0.96)}
+      focusVisibleStyle={focusRingStyle(-1)}
     >
-      <View
-        role="button"
-        disabled={true}
-        focusable={false}
-        accessibilityState={{ disabled: true }}
-        accessibilityLabel={label}
+      <Icon name={agentModeIcon(modeType())} size={14} color={openHere() ? palette().accent : palette().textMuted} />
+      <Text
         style={{
-          height: COMPOSER_CONTROL_HEIGHT,
-          minWidth: 0,
           flexShrink: 1,
-          maxWidth: props.compact() ? 128 : 160,
-          paddingHorizontal: space.sm + 2,
-          borderRadius: radii.pill,
-          opacity: 0.5,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: space.chip,
-          userSelect: "none",
+          minWidth: 0,
+          color: palette().textSecondary,
+          fontSize: textSize(13),
+          lineHeight: textLineHeight(13, 1.3),
+          fontWeight: "500",
+          numberOfLines: 1,
+          textOverflow: "ellipsis",
         }}
       >
-        <Icon name={agentModeIcon(modeType())} size={14} color={palette().textMuted} />
-        <Text
-          style={{
-            flexShrink: 1,
-            minWidth: 0,
-            color: palette().textSecondary,
-            fontSize: textSize(13),
-            lineHeight: textLineHeight(13, 1.3),
-            fontWeight: "500",
-            numberOfLines: 1,
-            textOverflow: "ellipsis",
-          }}
-        >
-          {agentLabel(modeType())}
-        </Text>
-      </View>
-    </If>
+        {agentLabel(modeType())}
+      </Text>
+    </View>
   );
 }
 
@@ -9290,13 +9436,18 @@ function scheduleModelConfigHoverLeave(): void {
   cancelModelConfigHoverLeave();
   modelConfigHoverTimer = setTimeout(() => {
     modelConfigHoverTimer = null;
+    if (modelCustomContextOpen()) return;
     modelConfigHoverId.set(null);
-  }, 160);
+  }, 210);
 }
 
 function hoverModelForConfig(modelId: string): void {
   if (compactLayout()) return;
   cancelModelConfigHoverLeave();
+  if (modelConfigHoverId() !== modelId) {
+    modelCustomContextOpen.set(false);
+    modelCustomContextError.set("");
+  }
   modelConfigHoverId.set(modelId);
   modelReasoningError.set("");
   void ensureReasoningChoicesForModel(modelId, pickerTargetDeviceId());
@@ -9664,7 +9815,7 @@ function ModelReasoningCapsule(props: {
             maxWidth: modelNameMaxWidth(),
             fontSize: textSize(13),
             lineHeight: textLineHeight(13, 1.3),
-            fontWeight: "500",
+            fontWeight: "400",
             numberOfLines: 1,
             // DirectWrite can end a clamped line at the space before a long device name.
             // Middle truncation measures the visible characters against the full width.
@@ -9789,6 +9940,7 @@ function MentionHitRow(props: {
     >
       <View
         role="button"
+        focusable={false}
         accessibilityLabel={`mention-option-${props.hit().name}`}
         accessibilityState={{ selected: props.selected() }}
         onPress={props.onSelect}
@@ -9805,7 +9957,6 @@ function MentionHitRow(props: {
           userSelect: "none",
         }}
         activeStyle={{ opacity: 0.9 }}
-        focusVisibleStyle={focusRingStyle(-1)}
       >
         <Icon
           name={mentionHitIcon(props.hit())}
@@ -9868,6 +10019,7 @@ function MentionHitRow(props: {
           <IconButton
             icon="chevron-right"
             size="xs"
+            focusable={false}
             accessibilityLabel={`mention-browse-${props.hit().name}`}
             tooltip={tr("sessions.mentionBrowseDir")}
             onPress={props.onBrowse}
@@ -9895,14 +10047,6 @@ function MentionPopoverSurface(props: { placement: Placement }) {
   const drilledIn = () => mentionBrowseDir().length > 0 && !mentionQuery().trim();
   const browsedSource = () => inline() || mentionBrowseDir()
     ? undefined : mentionSourceRows.find(row => row.id === source());
-  const inlineTabs = computed<ReadonlyArray<{ value: MentionSource; label: string; testID: string }>>(() => [
-    { value: "all" as const, label: tr("common.all"), testID: "mention-source-all" },
-    { value: "folders" as const, label: tr("sessions.mentionFolders"), testID: "mention-source-folders" },
-    { value: "files" as const, label: tr("sessions.mentionFiles"), testID: "mention-source-files" },
-    ...mentionSourceRows
-      .filter(row => row.id !== "images" && row.id !== "files")
-      .map(row => ({ value: row.id, label: tr(row.label), testID: `mention-source-${row.id}` })),
-  ]);
   const hitSections = computed(() => {
     const hits = mentionHits();
     const groups: Array<{ key: string; category: MentionCategory; offset: number; hits: MentionHit[] }> = [];
@@ -9999,16 +10143,20 @@ function MentionPopoverSurface(props: { placement: Placement }) {
         />
       </If>
       <If when={inline() && !drilledIn()}>
-        <Scroll horizontal smoothWheel scrollbar={false} style={{ width: "100%", minWidth: 0, flexShrink: 0 }}
+        <Scroll testID="mention-tab-strip" horizontal smoothWheel scrollbar={false} style={{ width: "100%", minWidth: 0, flexShrink: 0 }}
           contentStyle={{ flexDirection: "row", alignItems: "center", gap: space.hair, paddingHorizontal: space.xs, paddingVertical: space.hair }}>
-          <Each of={inlineTabs()} key={tab => tab.value}>
+          <Each of={mentionInlineTabs} key={tab => tab.value}>
             {tab => {
               const active = () => mentionSource() === tab().value;
+              const { ref, onLayout } = usePopoverRowReveal(() => active() && open(), "horizontal");
               return (
                 <View
+                  ref={ref}
+                  onLayout={onLayout}
                   role="button"
+                  focusable={false}
                   testID={tab().testID}
-                  accessibilityLabel={tab().label}
+                  accessibilityLabel={tr(tab().label)}
                   accessibilityState={{ selected: active() }}
                   onPress={() => {
                     selectMentionSource(tab().value);
@@ -10030,7 +10178,6 @@ function MentionPopoverSurface(props: { placement: Placement }) {
                   }}
                   hoverStyle={{ backgroundColor: active() ? palette().surfaceTertiary : palette().surfaceSubtle }}
                   activeStyle={tactileActiveStyle(0.96)}
-                  focusVisibleStyle={focusRingStyle(-1)}
                 >
                   <Text
                     style={{
@@ -10041,7 +10188,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
                       numberOfLines: 1,
                     }}
                   >
-                    {tab().label}
+                    {tr(tab().label)}
                   </Text>
                 </View>
               );
@@ -10057,7 +10204,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
                 const selected = () => idx() === mentionSelectedIndex();
                 const { ref, onLayout } = usePopoverRowReveal(() => selected() && open());
                 return (
-                  <View role="button" testID={`mention-source-${row().id}`}
+                  <View role="button" focusable={false} testID={`mention-source-${row().id}`}
                     ref={ref} onLayout={onLayout}
                     accessibilityLabel={tr(row().label)} onPress={() => selectMentionSourceRow(row().id)}
                     accessibilityState={{ selected: selected() }}
@@ -10067,7 +10214,6 @@ function MentionPopoverSurface(props: { placement: Placement }) {
                     }}
                     hoverStyle={popoverRowHoverStyle()}
                     activeStyle={popoverRowActiveStyle()}
-                    focusVisibleStyle={focusRingStyle(-1)}
                   >
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <ListRowContent title={tr(row().label)} icon={row().icon} iconColor={palette().textSecondary} titleWeight="400" />
@@ -10082,7 +10228,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
       </If>
       <If when={browsedSource()}>
         {row => <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.sm }}>
-          <IconButton icon="arrow-left" size="xs" accessibilityLabel="mention-source-back"
+          <IconButton icon="arrow-left" size="xs" focusable={false} accessibilityLabel="mention-source-back"
             tooltip={tr("common.back")} onPress={() => selectMentionSource("sources")} />
           <Text style={textStyle("label")}>{tr(row().label)}</Text>
         </View>}
@@ -10102,6 +10248,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
           <IconButton
             icon="arrow-left"
             size="xs"
+            focusable={false}
             accessibilityLabel="mention-browse-up"
             tooltip={tr("common.back")}
             onPress={browseMentionParent}
@@ -10110,6 +10257,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
             contentStyle={{ flexDirection: "row", alignItems: "center", gap: space.hair }}>
             <View
               role="button"
+              focusable={false}
               accessibilityLabel="mention-breadcrumb-root"
               onPress={() => browseMentionDir("")}
               style={{
@@ -10123,7 +10271,6 @@ function MentionPopoverSurface(props: { placement: Placement }) {
                 userSelect: "none",
               }}
               hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
-              focusVisibleStyle={focusRingStyle(-1)}
             >
               <Icon name="folder" size={12} color={palette().textMuted} />
               <Text
@@ -10148,6 +10295,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
                     </Text>
                     <View
                       role="button"
+                      focusable={false}
                       accessibilityLabel={`mention-breadcrumb-${crumb().label}`}
                       onPress={() => { if (!isLast()) browseMentionDir(crumb().path); }}
                       style={{
@@ -10158,7 +10306,6 @@ function MentionPopoverSurface(props: { placement: Placement }) {
                         userSelect: "none",
                       }}
                       hoverStyle={isLast() ? undefined : { backgroundColor: palette().surfaceSubtle }}
-                      focusVisibleStyle={focusRingStyle(-1)}
                     >
                       <Text
                         style={{
@@ -10179,6 +10326,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
           </Scroll>
           <View
             role="button"
+            focusable={false}
             accessibilityLabel="mention-attach-current-dir"
             onPress={() => attachCurrentMentionDir(mentionInputRef())}
             style={{
@@ -10196,7 +10344,6 @@ function MentionPopoverSurface(props: { placement: Placement }) {
             }}
             hoverStyle={{ opacity: 0.88 }}
             activeStyle={tactileActiveStyle(0.95)}
-            focusVisibleStyle={focusRingStyle(-1)}
           >
             <Text
               style={{
@@ -10231,7 +10378,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
       <If when={mentionNotice().length > 0}>
         <FloatingNotice tone="warning" message={localizeHostError(mentionNotice())} persistent={mentionRetryable()}
           action={<If when={mentionRetryable()}>
-            <Button label={tr("common.retry")} size="sm" variant="secondary"
+            <Button label={tr("common.retry")} size="sm" variant="secondary" focusable={false}
               accessibilityLabel="mention-retry-catalog" onPress={retryMentionCatalog} />
           </If>} />
       </If>
@@ -10397,12 +10544,15 @@ type AgentSubmenuKind = "builtin" | "external";
 
 function AgentRow(props: {
   choice: AgentChoice;
+  currentModeId: () => string;
+  locked: () => boolean;
+  settingsDeviceId: () => string;
   tooltipPlacement?: Placement;
   onHover?: () => void;
   onRowLayout?: (y: number, height: number) => void;
   slidingHighlight?: boolean;
 }) {
-  const current = () => agentIdsMatch(agentTypeOf(activeSessionId()), props.choice.id);
+  const current = () => agentIdsMatch(props.currentModeId(), props.choice.id);
   const label = () => agentLabel(props.choice.id, props.choice.label);
   const needsSetup = () =>
     props.choice.availability === "needs_setup" || props.choice.availability === "unavailable";
@@ -10411,26 +10561,34 @@ function AgentRow(props: {
     needsSetup() && props.choice.statusHint
       ? props.choice.statusHint
       : agentDescription(props.choice).trim();
+  const rowDisabled = () =>
+    props.locked() || (!current() && !needsSetup() && props.choice.switchable === false);
+  const rowDimmed = () => rowDisabled() && !current();
   return (
     <View
       role="button"
+      disabled={rowDisabled()}
       accessibilityLabel={`agent-option-${props.choice.id}`}
       accessibilityDescription={detail() || undefined}
-      accessibilityState={{ selected: current() }}
+      accessibilityState={{ selected: current(), disabled: rowDisabled() }}
       tooltip={detail() ? <TooltipBubble text={detail()} placement={props.tooltipPlacement ?? "right"} /> : undefined}
       onMouseEnter={props.onHover}
       onLayout={props.onRowLayout ? event => props.onRowLayout?.(event.bounds.origin.y, event.bounds.size.height) : undefined}
       onPress={() => {
+        if (rowDisabled()) return;
         if (needsSetup()) {
           closePickers();
-          openDeviceSettings("mcp", activeSessionDevice() || deviceContext(), "acp");
+          openDeviceSettings("mcp", props.settingsDeviceId(), "acp");
           return;
         }
         void chooseAgentMode(props.choice.id);
       }}
-      style={popoverRowStyle()}
-      hoverStyle={props.slidingHighlight ? undefined : popoverRowHoverStyle()}
-      activeStyle={popoverRowActiveStyle()}
+      style={{
+        ...popoverRowStyle(false, rowDimmed()),
+        cursor: rowDisabled() ? (current() ? "default" : "not-allowed") : "pointer",
+      }}
+      hoverStyle={props.slidingHighlight || rowDisabled() ? undefined : popoverRowHoverStyle()}
+      activeStyle={rowDisabled() ? {} : popoverRowActiveStyle()}
       focusVisibleStyle={focusRingStyle(-1)}
     >
       <ListRowContent
@@ -10506,6 +10664,11 @@ function AgentSubmenuTriggerRow(props: {
 
 function AgentSubmenuContent(props: {
   kind: () => AgentSubmenuKind;
+  builtinChoices: () => AgentChoice[];
+  externalChoices: () => AgentChoice[];
+  currentModeId: () => string;
+  locked: () => boolean;
+  settingsDeviceId: () => string;
   tooltipPlacement?: () => Placement;
 }) {
   const hoveredKey = signal<string | null>(null);
@@ -10520,7 +10683,7 @@ function AgentSubmenuContent(props: {
     if (old && old.y === y && old.height === height) return;
     rowRects.update(current => ({ ...current, [key]: { y, height } }));
   };
-  const choices = () => (props.kind() === "builtin" ? agentAgents() : agentExternalChoices());
+  const choices = () => (props.kind() === "builtin" ? props.builtinChoices() : props.externalChoices());
   const isExternal = () => props.kind() === "external";
   const hasChoices = () => choices().length > 0;
   const tooltipSide = (): Placement => (props.tooltipPlacement?.() === "left" ? "left" : "right");
@@ -10534,6 +10697,7 @@ function AgentSubmenuContent(props: {
           >
             <SlidingRowHighlight
               activeRect={() => {
+                if (props.locked()) return null;
                 const key = hoveredKey();
                 return key ? (rowRects()[key] ?? null) : null;
               }}
@@ -10544,10 +10708,13 @@ function AgentSubmenuContent(props: {
               {choice => (
                 <AgentRow
                   choice={choice()}
+                  currentModeId={props.currentModeId}
+                  locked={props.locked}
+                  settingsDeviceId={props.settingsDeviceId}
                   tooltipPlacement={tooltipSide()}
                   slidingHighlight
                   onRowLayout={(y, height) => recordRowRect(choice().id, y, height)}
-                  onHover={() => hoveredKey.set(choice().id)}
+                  onHover={() => hoveredKey.set(props.locked() ? null : choice().id)}
                 />
               )}
             </Each>
@@ -10586,7 +10753,7 @@ function AgentSubmenuContent(props: {
           accessibilityLabel="agent-picker-manage-acp"
           onPress={() => {
             closePickers();
-            openDeviceSettings("mcp", activeSessionDevice() || deviceContext(), "acp");
+            openDeviceSettings("mcp", props.settingsDeviceId(), "acp");
           }}
           style={popoverRowStyle()}
           hoverStyle={popoverRowHoverStyle()}
@@ -10606,6 +10773,11 @@ function AgentSubmenuContent(props: {
 
 function AgentSubmenuSurface(props: {
   kind: () => AgentSubmenuKind;
+  builtinChoices: () => AgentChoice[];
+  externalChoices: () => AgentChoice[];
+  currentModeId: () => string;
+  locked: () => boolean;
+  settingsDeviceId: () => string;
   placement: () => Placement;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
@@ -10629,7 +10801,15 @@ function AgentSubmenuSurface(props: {
         motion.style,
       ]}
     >
-      <AgentSubmenuContent kind={props.kind} tooltipPlacement={props.placement} />
+      <AgentSubmenuContent
+        kind={props.kind}
+        builtinChoices={props.builtinChoices}
+        externalChoices={props.externalChoices}
+        currentModeId={props.currentModeId}
+        locked={props.locked}
+        settingsDeviceId={props.settingsDeviceId}
+        tooltipPlacement={props.placement}
+      />
     </View>
   );
 }
@@ -10680,20 +10860,37 @@ function AgentPickerSurface(props: { placement: Placement }) {
     rowRects.update(current => ({ ...current, [key]: { y, height } }));
   };
 
+  const target = () => agentPickerTarget();
+  const useAlternateCatalog = () => agentPickerUsesAlternateCatalog(target());
+  const activeChoices = () => (useAlternateCatalog() ? secondaryAgentChoices() : agentChoices());
+  const partitioned = computed(() => partitionAgentChoices(activeChoices()));
+  const profiles = () => partitioned().profiles;
+  const builtinAgents = () => partitioned().builtinAgents;
+  const externalAgents = () => partitioned().external;
+  const pickerLocked = () => target()?.locked() ?? agentPickerLocked();
+  const settingsDeviceId = () => target()?.deviceId?.() || activeSessionDevice() || deviceContext();
+  const catalogNotice = () => (useAlternateCatalog() ? secondaryAgentCatalogNotice() : agentCatalogNotice());
+  const actionNotice = () => (useAlternateCatalog() ? "" : agentNotice());
+
   const isAssistantOnly = () =>
-    agentChoices().length === 1 && agentIdsMatch(agentChoices()[0]!.id, "Claw");
-  const hasProfiles = () => agentProfiles().length > 0;
-  const hasOtherBuiltin = () => !isAssistantOnly() && agentAgents().length > 0;
+    activeChoices().length === 1 && agentIdsMatch(activeChoices()[0]!.id, "Claw");
+  const hasProfiles = () => profiles().length > 0;
+  const hasOtherBuiltin = () => !isAssistantOnly() && builtinAgents().length > 0;
   const showExternalSubmenu = () => !isAssistantOnly();
   const hasSubmenus = () => hasOtherBuiltin() || showExternalSubmenu();
   const hasContent = () => hasProfiles() || hasSubmenus();
-  const hasNotices = () => agentCatalogNotice().length > 0 || agentNotice().length > 0;
+  const hasNotices = () => catalogNotice().length > 0 || actionNotice().length > 0;
 
-  const currentModeId = () => agentTypeOf(activeSessionId());
+  const currentModeId = () => {
+    const currentTarget = target();
+    return currentTarget
+      ? agentTypeOf(currentTarget.sessionId(), currentTarget.deviceId?.())
+      : agentTypeOf(activeSessionId(), activeSessionDevice());
+  };
   const builtinSubmenuSelected = () =>
-    agentAgents().some(choice => agentIdsMatch(currentModeId(), choice.id));
+    builtinAgents().some(choice => agentIdsMatch(currentModeId(), choice.id));
   const externalSubmenuSelected = () =>
-    agentExternalChoices().some(choice => agentIdsMatch(currentModeId(), choice.id));
+    externalAgents().some(choice => agentIdsMatch(currentModeId(), choice.id));
 
   const desktopSubmenu = computed<AgentSubmenuKind | null>(() => {
     if (isCompact()) return null;
@@ -10764,21 +10961,28 @@ function AgentPickerSurface(props: { placement: Placement }) {
                 <SlidingRowHighlight
                   activeRect={() => {
                     const active = desktopSubmenu();
-                    const key = hoveredKey() ?? (active ? submenuRowKey(active) : null);
+                    const hovered = hoveredKey();
+                    const allowedHover = hovered && (!pickerLocked() || hovered.startsWith("__submenu_"))
+                      ? hovered
+                      : null;
+                    const key = allowedHover ?? (active ? submenuRowKey(active) : null);
                     return key ? (rowRects()[key] ?? null) : null;
                   }}
                   backgroundColor={listRowHoverBg}
                   radius={POPOVER_ROW_RADIUS}
                 />
                 <If when={hasProfiles()}>
-                  <Each of={agentProfiles()} key={choice => choice.id}>
+                  <Each of={profiles()} key={choice => choice.id}>
                     {choice => (
                       <AgentRow
                         choice={choice()}
+                        currentModeId={currentModeId}
+                        locked={pickerLocked}
+                        settingsDeviceId={settingsDeviceId}
                         slidingHighlight
                         onRowLayout={(y, height) => recordRowRect(choice().id, y, height)}
                         onHover={() => {
-                          hoveredKey.set(choice().id);
+                          hoveredKey.set(pickerLocked() ? null : choice().id);
                           closeSubmenu();
                         }}
                       />
@@ -10815,7 +11019,7 @@ function AgentPickerSurface(props: { placement: Placement }) {
                 <If when={showExternalSubmenu()}>
                   <AgentSubmenuTriggerRow
                     kind="external"
-                    icon="bot"
+                    icon="agent"
                     label={tr("sessions.agentGroupExternal")}
                     selected={externalSubmenuSelected()}
                     expanded={desktopSubmenu() === "external"}
@@ -10859,7 +11063,14 @@ function AgentPickerSurface(props: { placement: Placement }) {
                 marginHorizontal: POPOVER_ROW_PADDING_X,
               }}
             />
-            <AgentSubmenuContent kind={activeMobile} />
+            <AgentSubmenuContent
+              kind={activeMobile}
+              builtinChoices={builtinAgents}
+              externalChoices={externalAgents}
+              currentModeId={currentModeId}
+              locked={pickerLocked}
+              settingsDeviceId={settingsDeviceId}
+            />
           </View>
         )}
       </If>
@@ -10878,12 +11089,31 @@ function AgentPickerSurface(props: { placement: Placement }) {
             gap: space.chip,
           }}
         >
-          <If when={agentCatalogNotice().length > 0}>
-            <FloatingNotice tone="warning" message={localizeHostError(agentCatalogNotice())}
-              actionLabel={tr("common.reload")} onAction={() => reloadAgentModes()} />
+          <If when={catalogNotice().length > 0}>
+            <FloatingNotice
+              tone="warning"
+              message={localizeHostError(catalogNotice())}
+              actionLabel={tr("common.reload")}
+              onAction={() => {
+                const currentTarget = target();
+                if (currentTarget && useAlternateCatalog()) {
+                  const wsId = currentTarget.workspaceId?.();
+                  if (wsId) {
+                    reloadAgentModesForTarget({
+                      workspaceId: wsId,
+                      workspacePath: agentPickerTargetWorkspacePath(currentTarget),
+                      sessionId: currentTarget.sessionId(),
+                      deviceId: currentTarget.deviceId?.() || undefined,
+                    });
+                    return;
+                  }
+                }
+                reloadAgentModes();
+              }}
+            />
           </If>
-          <If when={agentNotice().length > 0}>
-            <FloatingNotice tone="info" message={localizeHostError(agentNotice())} />
+          <If when={actionNotice().length > 0}>
+            <FloatingNotice tone="info" message={localizeHostError(actionNotice())} />
           </If>
         </View>
       </If>
@@ -10899,6 +11129,11 @@ function AgentPickerSurface(props: { placement: Placement }) {
           >
             <AgentSubmenuSurface
               kind={submenu}
+              builtinChoices={builtinAgents}
+              externalChoices={externalAgents}
+              currentModeId={currentModeId}
+              locked={pickerLocked}
+              settingsDeviceId={settingsDeviceId}
               placement={submenuPlacement}
               onMouseEnter={cancelSubmenuLeave}
               onMouseLeave={scheduleSubmenuLeave}
@@ -10930,10 +11165,24 @@ function modelHeaderMeta(modelId: string, groups: ModelPickerGroup[]): { label: 
   return { label: modelId, subtitle: "" };
 }
 
-const MODEL_PICKER_MIN_WIDTH = 248;
+const MODEL_PICKER_MIN_WIDTH = 256;
 const MODEL_PICKER_COMPACT_MIN_WIDTH = 288;
-const MODEL_PICKER_MAX_WIDTH = 392;
+const MODEL_PICKER_MAX_WIDTH = 348;
 const MODEL_PICKER_COMPACT_MAX_WIDTH = 360;
+const MODEL_PICKER_INSET = space.chip;
+const MODEL_PICKER_ROW_RADIUS = concentricRadius(radii.xl, MODEL_PICKER_INSET);
+const MODEL_PICKER_ROW_PAD_X = 10;
+
+/** Strips noisy `.local` Bonjour suffixes from Fleet device headings while keeping full names searchable. */
+function formatModelPickerDeviceName(name: string): string {
+  const cleaned = name.replace(/\.local$/i, "").trim();
+  return cleaned || name;
+}
+
+/** Shows device section headers only when the catalog spans multiple devices or carries an availability notice. */
+function shouldShowModelDeviceHeaders(groups: ReadonlyArray<ModelPickerGroup>): boolean {
+  return groups.length > 1 || groups.some(group => Boolean(group.device?.unavailableReason));
+}
 
 /** Lightweight glyph-width estimate (px) so the model picker hugs its catalog without jittering on hover or search. */
 function estimateModelPickerTextPx(text: string, fontSize: number): number {
@@ -10973,43 +11222,46 @@ function estimateModelPickerWidth(
   const titleSize = textSize(13);
   const detailSize = textSize(12);
   const tagSize = textSize(11);
-  const deviceSize = textSize(12);
-  const chromePadding = POPOVER_PADDING * 2 + POPOVER_ROW_PADDING_X * 2;
+  const deviceSize = textSize(11);
+  const showHeaders = shouldShowModelDeviceHeaders(groups);
+  const chromePadding = MODEL_PICKER_INSET * 2 + MODEL_PICKER_ROW_PAD_X * 2;
   const primaryTagWidth = estimateModelPickerTextPx(tr("models.primary"), tagSize) + 10 + space.chip;
   const activeBadgeWidth = opts.activeBadge
-    ? estimateModelPickerTextPx(opts.activeBadge, tagSize) + 12 + space.chip
+    ? estimateModelPickerTextPx(opts.activeBadge, tagSize) + space.md
     : 0;
-  const trailingSlot = 30 + space.sm + 12;
+  const trailingCheckSlot = 18 + space.sm;
+  const placeholder = showHeaders ? tr("models.searchPlaceholder") : `${tr("sessions.modelSearch")}…`;
 
   let widest =
-    estimateModelPickerTextPx(tr("models.searchPlaceholder"), textSize(12)) +
-    space.sm * 2 +
-    46 +
-    (opts.hasFilter ? space.xs + 30 : 0);
+    estimateModelPickerTextPx(placeholder, textSize(13)) +
+    space.md +
+    space.sm +
+    36 +
+    (opts.hasFilter ? space.xs + 28 : 0);
 
   for (const group of groups) {
-    if (group.device) {
+    if (showHeaders && group.device) {
+      const displayName = formatModelPickerDeviceName(group.device.name);
       const heading = group.device.isThisDevice
-        ? `${group.device.name} · ${tr("models.thisDevice")}`
-        : group.device.name;
+        ? `${displayName} · ${tr("models.thisDevice")}`
+        : displayName;
       const note = deviceModelsNote(group.device);
       const trailingHeader = note
-        ? estimateModelPickerTextPx(note, detailSize) + 12
-        : group.rows.length > 0
-          ? estimateModelPickerTextPx(String(group.rows.length), detailSize)
+        ? estimateModelPickerTextPx(note, tagSize) + space.sm
+        : !group.device.isThisDevice && group.rows.length > 0
+          ? estimateModelPickerTextPx(String(group.rows.length), tagSize) + 16
           : 0;
       widest = Math.max(
         widest,
-        chromePadding + 12 + space.chip + estimateModelPickerTextPx(heading, deviceSize) + space.md + trailingHeader
-          + (!group.device.isThisDevice && group.rows.length ? 12 + space.chip : 0),
+        chromePadding + (!group.device.isThisDevice ? 11 : 0) + estimateModelPickerTextPx(heading, deviceSize) + space.md + trailingHeader,
       );
     }
     for (const row of group.rows) {
-      const badgeExtra = row.ref === opts.activeModelId ? activeBadgeWidth : 0;
       const line1 =
-        estimateModelPickerTextPx(row.label, titleSize) + (row.primary ? primaryTagWidth : 0) + badgeExtra;
-      const line2 = row.detail ? estimateModelPickerTextPx(row.detail, detailSize) : 0;
-      widest = Math.max(widest, chromePadding + Math.max(line1, line2) + trailingSlot);
+        estimateModelPickerTextPx(row.label, titleSize) + (row.primary ? primaryTagWidth : 0) + trailingCheckSlot;
+      const badgeExtra = row.ref === opts.activeModelId ? activeBadgeWidth : 0;
+      const line2 = (row.detail ? estimateModelPickerTextPx(row.detail, detailSize) : 0) + badgeExtra;
+      widest = Math.max(widest, chromePadding + Math.max(line1, line2));
     }
   }
 
@@ -11043,6 +11295,11 @@ function ModelPickerOverlay() {
   const dismiss = () => {
     if (composingSearch() || Date.now() - lastDismiss < 150) return;
     lastDismiss = Date.now();
+    if (modelCustomContextOpen()) {
+      modelCustomContextOpen.set(false);
+      modelCustomContextError.set("");
+      return;
+    }
     if (filterOpen()) {
       filterOpen.set(false);
       return;
@@ -11346,6 +11603,7 @@ function ModelPickerSurface(props: {
   cleanup(() => cancelModelConfigHoverLeave());
 
   const highlighted = signal<string | null>(null);
+  const submenuPlacement = signal<Placement>("right");
   const expandedDevices = signal<ReadonlySet<string>>(new Set());
   effect(() => { if (open()) expandedDevices.set(new Set()); });
   const toggleDevice = (deviceId: string) => {
@@ -11362,7 +11620,6 @@ function ModelPickerSurface(props: {
   const rowRefs = new Map<string, ViewRef>();
   let input: InputRef | null = null;
   effect(() => { if (open() && !compactLayout()) input?.focus(); });
-  const filterAnchor = signal<ViewRef | null>(null);
 
   const targetDevice = computed(() => pickerTargetDeviceId());
   const savingModel = () => !pickerTargetIsBtw() && modelChangePending(pickerTargetSession());
@@ -11394,6 +11651,7 @@ function ModelPickerSurface(props: {
     if (resolved?.owner !== owner) return "loading";
     return resolved.groups ? "ready" : "unavailable";
   });
+  const showDeviceHeaders = computed(() => shouldShowModelDeviceHeaders(catalog()));
   const search = computed<string>(previous => open() ? modelPickerSearch() : previous ?? "");
   const providers = computed(() => modelPickerProviders(catalog()));
   const activeProvider = computed(() => providers().find(item => item.id === props.provider));
@@ -11434,16 +11692,10 @@ function ModelPickerSurface(props: {
   };
   const selectProvider = (id: string | null) => {
     props.onProviderChange(id);
+    props.onFilterOpen(false);
     highlighted.set(null);
     input?.focus();
   };
-  const filterItems = computed<DropdownMenuItem[]>(() => [{
-    id: "all-model-providers", label: tr("sessions.modelAllProviders"), active: !activeProvider(),
-    accessibilityLabel: "model-provider-all", onSelect: () => selectProvider(null),
-  }, ...providers().map(item => ({
-    id: `provider:${item.id}`, label: item.label, active: activeProvider()?.id === item.id,
-    accessibilityLabel: `model-provider-${item.id}`, onSelect: () => selectProvider(item.id),
-  }))]);
 
   const desktopSideModelId = computed(() =>
     !compactLayout() ? activeModelConfigId() : null,
@@ -11478,7 +11730,8 @@ function ModelPickerSurface(props: {
         {
           borderRadius: radii.xl,
           borderCurve: "continuous",
-          borderWidth: 0,
+          borderWidth: 1,
+          borderColor: palette().borderSubtle,
           backgroundColor: palette().popoverBg,
           boxShadow: palette().shadowOverlay,
           width: panelWidth(),
@@ -11489,23 +11742,26 @@ function ModelPickerSurface(props: {
         motion.style,
       ]}
     >
-      {/* Sticky Search & Provider Filter Header */}
+      {/* Seamless Command-Palette Search Header */}
       <View
         style={{
           flexDirection: "row",
           alignItems: "center",
           gap: space.xs,
-          paddingHorizontal: space.sm,
-          paddingTop: space.sm,
-          paddingBottom: space.xs,
+          height: compactLayout() ? 44 : 40,
+          paddingLeft: space.md,
+          paddingRight: space.sm,
+          borderBottomWidth: 1,
+          borderColor: palette().borderSubtle,
         }}
       >
         <SearchField
           value={search()}
+          variant="embedded"
           size="sm"
           autoFocus={!compactLayout()}
           inputRef={node => { input = node; }}
-          placeholder={tr("models.searchPlaceholder")}
+          placeholder={showDeviceHeaders() ? tr("models.searchPlaceholder") : `${tr("sessions.modelSearch")}…`}
           clearLabel={tr("common.clear")}
           accessibilityLabel="model-picker-search"
           accessibilityActiveDescendant={rowRefs.get(highlighted() ?? "") ?? null}
@@ -11524,18 +11780,148 @@ function ModelPickerSurface(props: {
           style={{ flex: 1 }}
         />
         <If when={providers().length > 0}>
-          <IconButton
-            icon="filter"
-            size="sm"
-            accessibilityLabel="model-picker-provider-filter"
-            buttonRef={filterAnchor.set}
-            tooltip={activeProvider()?.label ?? tr("sessions.modelFilterProvider")}
-            active={Boolean(activeProvider())}
-            disabled={savingModel()}
-            onPress={() => props.onFilterOpen(!props.filterOpen)}
-          />
+          <If
+            when={activeProvider()}
+            else={
+              <IconButton
+                icon="filter"
+                size="xs"
+                accessibilityLabel="model-picker-provider-filter"
+                tooltip={tr("sessions.modelFilterProvider")}
+                active={props.filterOpen}
+                disabled={savingModel()}
+                onPress={() => props.onFilterOpen(!props.filterOpen)}
+              />
+            }
+          >
+            {selected => (
+              <View
+                role="button"
+                accessibilityLabel="model-picker-provider-filter"
+                accessibilityState={{ expanded: props.filterOpen, disabled: savingModel() }}
+                disabled={savingModel()}
+                tooltip={resolveTooltip(tr("sessions.modelFilterProvider"))}
+                onPress={() => props.onFilterOpen(!props.filterOpen)}
+                style={{
+                  height: 24,
+                  maxWidth: 112,
+                  paddingHorizontal: space.sm,
+                  borderRadius: radii.sm,
+                  borderCurve: "continuous",
+                  backgroundColor: palette().accentSoft,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  flexShrink: 0,
+                  cursor: savingModel() ? "not-allowed" : "pointer",
+                  userSelect: "none",
+                  ...paintTransition(MOTION_DURATION.fast),
+                }}
+                focusVisibleStyle={focusRingStyle(-1)}
+              >
+                <Text
+                  style={{
+                    color: palette().accent,
+                    fontSize: textSize(11),
+                    lineHeight: textLineHeight(11, 1.3),
+                    fontWeight: "500",
+                    numberOfLines: 1,
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {selected().label}
+                </Text>
+              </View>
+            )}
+          </If>
         </If>
       </View>
+
+      {/* Inline Provider Filter Strip (replaces detached third-level dropdown) */}
+      <If when={props.filterOpen && providers().length > 0}>
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: space.xs,
+            paddingHorizontal: space.sm,
+            paddingVertical: space.chip,
+            backgroundColor: palette().canvasSubtle,
+            borderBottomWidth: 1,
+            borderColor: palette().borderSubtle,
+          }}
+        >
+          <View
+            role="button"
+            accessibilityLabel="model-provider-all"
+            accessibilityState={{ selected: !activeProvider() }}
+            onPress={() => selectProvider(null)}
+            style={{
+              height: 24,
+              paddingHorizontal: space.sm,
+              borderRadius: radii.sm,
+              borderCurve: "continuous",
+              backgroundColor: !activeProvider() ? palette().segmentedThumbBg : "transparent",
+              boxShadow: !activeProvider() ? palette().shadowCard : undefined,
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
+              userSelect: "none",
+            }}
+            hoverStyle={!activeProvider() ? undefined : { backgroundColor: listRowHoverBg() }}
+            focusVisibleStyle={focusRingStyle(-1)}
+          >
+            <Text
+              style={{
+                color: !activeProvider() ? palette().text : palette().textMuted,
+                fontSize: textSize(12),
+                lineHeight: textLineHeight(12, 1.3),
+                fontWeight: !activeProvider() ? "500" : "400",
+              }}
+            >
+              {tr("sessions.modelAllProviders")}
+            </Text>
+          </View>
+          <Each of={providers()} key={item => item.id}>
+            {item => {
+              const selected = () => activeProvider()?.id === item().id;
+              return (
+                <View
+                  role="button"
+                  accessibilityLabel={`model-provider-${item().id}`}
+                  accessibilityState={{ selected: selected() }}
+                  onPress={() => selectProvider(item().id)}
+                  style={{
+                    height: 24,
+                    paddingHorizontal: space.sm,
+                    borderRadius: radii.sm,
+                    borderCurve: "continuous",
+                    backgroundColor: selected() ? palette().segmentedThumbBg : "transparent",
+                    boxShadow: selected() ? palette().shadowCard : undefined,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                    userSelect: "none",
+                  }}
+                  hoverStyle={selected() ? undefined : { backgroundColor: listRowHoverBg() }}
+                  focusVisibleStyle={focusRingStyle(-1)}
+                >
+                  <Text
+                    style={{
+                      color: selected() ? palette().text : palette().textMuted,
+                      fontSize: textSize(12),
+                      lineHeight: textLineHeight(12, 1.3),
+                      fontWeight: selected() ? "500" : "400",
+                    }}
+                  >
+                    {item().label}
+                  </Text>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+      </If>
 
       {/* Scrollable Model List */}
       <If
@@ -11543,6 +11929,8 @@ function ModelPickerSurface(props: {
         else={
           <ModelPickerList
             groups={visible()}
+            showDeviceHeaders={showDeviceHeaders()}
+            submenuPlacement={submenuPlacement()}
             onToggleDevice={toggleDevice}
             disabled={savingModel()}
             highlighted={highlighted()}
@@ -11555,10 +11943,10 @@ function ModelPickerSurface(props: {
         </Text>
       </If>
 
-      {/* The way to add, remove or edit a model, from where its absence is noticed. */}
+      {/* Editorial Footer */}
       <View
         style={{
-          padding: POPOVER_PADDING,
+          padding: MODEL_PICKER_INSET,
           borderTopWidth: 1,
           borderColor: palette().borderSubtle,
         }}
@@ -11574,11 +11962,10 @@ function ModelPickerSurface(props: {
           style={{
             flexDirection: "row",
             alignItems: "center",
-            gap: POPOVER_MENU.itemGap,
-            paddingHorizontal: POPOVER_ROW_PADDING_X,
-            paddingVertical: space.xs,
-            minHeight: compactLayout() ? layout.touchTarget : POPOVER_MENU.itemHeight,
-            borderRadius: POPOVER_ROW_RADIUS,
+            justifyContent: "space-between",
+            paddingHorizontal: MODEL_PICKER_ROW_PAD_X,
+            minHeight: compactLayout() ? layout.touchTarget : 32,
+            borderRadius: MODEL_PICKER_ROW_RADIUS,
             borderCurve: "continuous",
             cursor: "pointer",
             userSelect: "none",
@@ -11588,17 +11975,17 @@ function ModelPickerSurface(props: {
           activeStyle={popoverRowActiveStyle()}
           focusVisibleStyle={focusRingStyle(-1)}
         >
-          <Icon name="settings" size={POPOVER_ICON_SIZE} color={palette().textSecondary} />
           <Text
             style={{
-              color: palette().text,
-              fontSize: textSize(13),
-              lineHeight: listRowTitleLineHeight(),
+              color: palette().textSecondary,
+              fontSize: textSize(12),
+              lineHeight: textLineHeight(12, 1.35),
               fontWeight: "400",
             }}
           >
             {tr("models.manageModels")}
           </Text>
+          <Icon name="arrow-up-right" size={12} color={palette().textMuted} />
         </View>
       </View>
 
@@ -11620,23 +12007,26 @@ function ModelPickerSurface(props: {
         )}
       </If>
 
-      {/* Anchor to the inspected row so the pointer can move sideways into its settings. */}
+      {/* Hover-triggered side parameter submenu tightly anchored to the inspected row */}
       <PopupPresence when={desktopSideModelId()}>
         {modelId => (
           <PopupOverlay
             anchor={rowRefs.get(modelId())}
             placement="right"
             align="start"
-            offset={POPOVER_PADDING + space.xs}
+            offset={MODEL_PICKER_INSET + space.chip}
             margin={8}
+            onPosition={pos => submenuPlacement.set(pos.placement)}
           >
             <View
               testID="model-config-side-panel"
               onMouseEnter={cancelModelConfigHoverLeave}
               onMouseLeave={scheduleModelConfigHoverLeave}
               style={[
-                overlayPopoverStyle(264),
+                overlayPopoverStyle(256),
                 {
+                  borderWidth: 1,
+                  borderColor: palette().borderSubtle,
                   padding: space.md,
                   gap: space.md,
                 },
@@ -11647,14 +12037,6 @@ function ModelPickerSurface(props: {
           </PopupOverlay>
         )}
       </PopupPresence>
-
-      <DropdownMenu
-        open={props.filterOpen}
-        anchor={filterAnchor()}
-        align="end"
-        items={filterItems()}
-        onClose={() => props.onFilterOpen(false)}
-      />
     </View>
   );
 }
@@ -11696,9 +12078,11 @@ function deviceModelsNote(device: FleetModelsDevice): string {
   }
 }
 
-/** Preserves the catalog's order and device headings, including unavailable rows. */
+/** Preserves the catalog's order and simplified multi-device headings (hidden when single local device). */
 function ModelPickerList(props: {
   groups: (ModelPickerGroup & { collapsible: boolean; expanded: boolean })[];
+  showDeviceHeaders: boolean;
+  submenuPlacement: Placement;
   onToggleDevice: (deviceId: string) => void;
   disabled: boolean;
   highlighted: string | null;
@@ -11708,105 +12092,114 @@ function ModelPickerList(props: {
   return (
     <Scroll
       smoothWheel
-      style={{ maxHeight: compactLayout() ? 228 : 352, minHeight: 0 }}
+      style={{ maxHeight: compactLayout() ? 228 : 340, minHeight: 0 }}
       scrollbar={true}
     >
-      <View style={{ padding: POPOVER_PADDING, gap: space.sm }}>
+      <View style={{ padding: MODEL_PICKER_INSET, gap: space.hair }}>
         <If when={hasVisibleGroups()} else={<ModelSearchEmptyState />}>
           <Each of={props.groups} key={group => group.device?.deviceId ?? ""}>
             {(group, idx) => (
               <View
                 testID={group().device ? `model-device-${group().device!.deviceId}` : undefined}
                 style={{
-                  gap: POPOVER_ROW_GAP,
+                  gap: space.hair,
                   ...(idx() > 0
                     ? {
-                        paddingTop: space.sm,
+                        marginTop: space.xs,
+                        paddingTop: space.chip,
                         borderTopWidth: 1,
                         borderColor: palette().borderSubtle,
                       }
                     : {}),
                 }}
               >
-                <If when={group().device}>
-                  {device => (
-                    <View
-                      testID={`model-device-toggle-${device().deviceId}`}
-                      role={group().collapsible ? "button" : undefined}
-                      accessibilityLabel={group().collapsible ? device().name : undefined}
-                      accessibilityState={group().collapsible ? { expanded: group().expanded } : undefined}
-                      onPress={group().collapsible ? () => props.onToggleDevice(device().deviceId) : undefined}
-                      hoverStyle={popoverRowHoverStyle(!group().collapsible)}
-                      focusVisibleStyle={focusRingStyle(-1)}
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: space.chip,
-                        minHeight: POPOVER_MENU.headingHeight,
-                        paddingHorizontal: POPOVER_ROW_PADDING_X,
-                        borderRadius: POPOVER_ROW_RADIUS,
-                        cursor: group().collapsible ? "pointer" : "default",
-                      }}
-                    >
-                      <Icon
-                        name={device().hostKind === "cli" ? "terminal" : "monitor"}
-                        size={13}
-                        color={palette().textMuted}
-                      />
-                      <Text
+                <If when={props.showDeviceHeaders && group().device ? group().device : null}>
+                  {device => {
+                    const displayName = () => formatModelPickerDeviceName(device().name);
+                    return (
+                      <View
+                        testID={`model-device-toggle-${device().deviceId}`}
+                        role={group().collapsible ? "button" : undefined}
+                        accessibilityLabel={group().collapsible ? device().name : undefined}
+                        accessibilityState={group().collapsible ? { expanded: group().expanded } : undefined}
+                        tooltip={resolveTooltip(displayName() !== device().name ? device().name : undefined)}
+                        onPress={group().collapsible ? () => props.onToggleDevice(device().deviceId) : undefined}
+                        hoverStyle={popoverRowHoverStyle(!group().collapsible)}
+                        focusVisibleStyle={focusRingStyle(-1)}
                         style={{
-                          flexShrink: 1,
-                          minWidth: 0,
-                          color: palette().textMuted,
-                          fontSize: textSize(12),
-                          lineHeight: textLineHeight(12, 1.3),
-                          fontWeight: "500",
-                          numberOfLines: 1,
-                          textOverflow: "ellipsis",
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: space.chip,
+                          height: 24,
+                          minHeight: 24,
+                          paddingHorizontal: MODEL_PICKER_ROW_PAD_X,
+                          borderRadius: radii.sm,
+                          cursor: group().collapsible ? "pointer" : "default",
+                          userSelect: "none",
                         }}
                       >
-                        {device().isThisDevice
-                          ? `${device().name} · ${tr("models.thisDevice")}`
-                          : device().name}
-                      </Text>
-                      <If when={deviceModelsNote(device())}>
-                        <Text
-                          testID={`model-device-note-${device().deviceId}`}
-                          style={{
-                            flexShrink: 0,
-                            marginLeft: "auto",
-                            color: palette().textMuted,
-                            fontSize: textSize(11),
-                            lineHeight: textLineHeight(11, 1.3),
-                            paddingHorizontal: 6,
-                            paddingVertical: 1,
-                            borderRadius: radii.sm,
-                            backgroundColor: palette().surfaceSubtle,
-                          }}
-                        >
-                          {deviceModelsNote(device())}
-                        </Text>
-                      </If>
-                      <If when={!deviceModelsNote(device()) && group().rows.length > 0}>
+                        <If when={!device().isThisDevice}>
+                          <View
+                            style={{
+                              width: 5,
+                              height: 5,
+                              borderRadius: radii.pill,
+                              flexShrink: 0,
+                              backgroundColor: device().online ? palette().success : palette().textMuted,
+                              opacity: device().online ? 1 : 0.45,
+                            }}
+                          />
+                        </If>
                         <Text
                           style={{
-                            flexShrink: 0,
-                            marginLeft: "auto",
+                            flexShrink: 1,
+                            minWidth: 0,
                             color: palette().textMuted,
                             fontSize: textSize(11),
                             lineHeight: textLineHeight(11, 1.3),
                             fontWeight: "500",
-                            fontVariant: ["tabular-nums"],
+                            numberOfLines: 1,
+                            textOverflow: "ellipsis",
                           }}
                         >
-                          {String(group().rows.length)}
+                          {device().isThisDevice
+                            ? `${displayName()} · ${tr("models.thisDevice")}`
+                            : displayName()}
                         </Text>
-                      </If>
-                      <If when={group().collapsible}>
-                        <Icon name={group().expanded ? "chevron-down" : "chevron-right"} size={12} color={palette().textMuted} />
-                      </If>
-                    </View>
-                  )}
+                        <If when={deviceModelsNote(device())}>
+                          <Text
+                            testID={`model-device-note-${device().deviceId}`}
+                            style={{
+                              flexShrink: 0,
+                              marginLeft: "auto",
+                              color: palette().textMuted,
+                              fontSize: textSize(11),
+                              lineHeight: textLineHeight(11, 1.3),
+                            }}
+                          >
+                            {deviceModelsNote(device())}
+                          </Text>
+                        </If>
+                        <If when={!deviceModelsNote(device()) && group().collapsible}>
+                          <View style={{ marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
+                            <If when={!group().expanded && group().rows.length > 0}>
+                              <Text
+                                style={{
+                                  color: palette().textMuted,
+                                  fontSize: textSize(11),
+                                  lineHeight: textLineHeight(11, 1.3),
+                                  fontVariant: ["tabular-nums"],
+                                }}
+                              >
+                                {String(group().rows.length)}
+                              </Text>
+                            </If>
+                            <Icon name={group().expanded ? "chevron-down" : "chevron-right"} size={11} color={palette().textMuted} />
+                          </View>
+                        </If>
+                      </View>
+                    );
+                  }}
                 </If>
                 <Each of={group().expanded ? group().rows : []} key={choice => choice.ref}>
                   {choice => (
@@ -11814,6 +12207,7 @@ function ModelPickerList(props: {
                       choice={choice()}
                       disabled={props.disabled}
                       highlighted={choice().ref === props.highlighted}
+                      submenuPlacement={props.submenuPlacement}
                       refs={props.rowRefs}
                     />
                   )}
@@ -11828,14 +12222,15 @@ function ModelPickerList(props: {
 }
 
 /**
- * Compact, high-contrast model row shared by fleet and local lists:
- * model title + optional primary tag on line 1, subtle provider subtitle beneath,
- * active checkmark + compact config indicator + hover/click chevron on the right.
+ * Monochrome-first Swiss-balanced model row:
+ * Line 1: full-width model name (+ subtle primary micro-tag) and single check (or direction-aware hover chevron).
+ * Line 2: subtle provider caption on left, quiet tabular active parameters on right for the selected model.
  */
 function ModelPickerRow(props: {
   choice: ModelPickerGroup["rows"][number];
   disabled: boolean;
   highlighted: boolean;
+  submenuPlacement: Placement;
   refs: Map<string, ViewRef>;
 }) {
   const ref = props.choice.ref;
@@ -11881,15 +12276,17 @@ function ModelPickerRow(props: {
         }
       }}
       style={{
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: space.sm,
-        minHeight: compactLayout() ? layout.touchTarget : 34,
-        paddingHorizontal: POPOVER_ROW_PADDING_X,
-        paddingVertical: space.chip,
-        borderRadius: POPOVER_ROW_RADIUS,
+        flexDirection: "column",
+        gap: space.hair,
+        paddingHorizontal: MODEL_PICKER_ROW_PAD_X,
+        paddingVertical: compactLayout() ? 10 : space.sm,
+        borderRadius: MODEL_PICKER_ROW_RADIUS,
         borderCurve: "continuous",
-        backgroundColor: props.highlighted || inspected() ? listRowHoverBg() : "transparent",
+        backgroundColor: props.highlighted || inspected()
+          ? listRowHoverBg()
+          : active()
+            ? palette().surfaceSubtle
+            : "transparent",
         opacity: disabled() ? 0.45 : 1,
         cursor: disabled() ? "not-allowed" : "pointer",
         userSelect: "none",
@@ -11899,8 +12296,8 @@ function ModelPickerRow(props: {
       activeStyle={disabled() ? {} : popoverRowActiveStyle()}
       focusVisibleStyle={focusRingStyle(-1)}
     >
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.chip, minWidth: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, minWidth: 0 }}>
+        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.chip }}>
           <Text
             style={{
               flexShrink: 1,
@@ -11908,7 +12305,7 @@ function ModelPickerRow(props: {
               color: palette().text,
               fontSize: textSize(13),
               lineHeight: listRowTitleLineHeight(),
-              fontWeight: active() ? "500" : "400",
+              fontWeight: active() ? "600" : "400",
               numberOfLines: 1,
               textOverflow: "ellipsis",
             }}
@@ -11921,11 +12318,11 @@ function ModelPickerRow(props: {
                 flexShrink: 0,
                 color: palette().textMuted,
                 fontSize: textSize(11),
-                lineHeight: textLineHeight(11, 1.3),
+                lineHeight: textLineHeight(11, 1.25),
                 fontWeight: "500",
                 paddingHorizontal: 5,
                 paddingVertical: 1,
-                borderRadius: radii.sm,
+                borderRadius: radii.xs,
                 backgroundColor: palette().surfaceSubtle,
               }}
             >
@@ -11933,68 +12330,263 @@ function ModelPickerRow(props: {
             </Text>
           </If>
         </View>
-        <If when={props.choice.detail}>
+        <If when={active()}>
+          <PopoverCheck />
+        </If>
+        <If when={!active() && inspected() && !compactLayout() && props.choice.selectable}>
+          <View style={{ opacity: 0.65, flexShrink: 0 }}>
+            <Icon
+              name={props.submenuPlacement === "left" ? "chevron-left" : "chevron-right"}
+              size={11}
+              color={palette().textMuted}
+            />
+          </View>
+        </If>
+      </View>
+
+      <If when={Boolean(props.choice.detail || activeConfigBadge())}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, minWidth: 0 }}>
           <Text
             style={{
+              flexShrink: 1,
+              minWidth: 0,
               color: palette().textMuted,
+              opacity: 0.8,
               fontSize: textSize(12),
-              lineHeight: textLineHeight(12, 1.35),
+              lineHeight: textLineHeight(12, 1.3),
               numberOfLines: 1,
               textOverflow: "ellipsis",
             }}
           >
-            {props.choice.detail}
+            {props.choice.detail || ""}
           </Text>
-        </If>
-      </View>
-
-      <View
-        style={{
-          height: listRowTitleLineHeight(),
-          flexShrink: 0,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: space.chip,
-        }}
-      >
-        <If when={activeConfigBadge()}>
-          {badge => (
-            <Text
-              style={{
-                color: palette().textSecondary,
-                fontSize: textSize(11),
-                lineHeight: textLineHeight(11, 1.3),
-                fontWeight: "500",
-                fontVariant: ["tabular-nums"],
-                paddingHorizontal: 6,
-                paddingVertical: 1,
-                borderRadius: radii.sm,
-                backgroundColor: palette().surfaceSubtle,
-              }}
-            >
-              {badge()}
-            </Text>
-          )}
-        </If>
-        <If when={active()}>
-          <PopoverCheck />
-        </If>
-        <If when={props.choice.selectable}>
-          <Icon
-            name="chevron-right"
-            size={12}
-            color={inspected() || active() ? palette().textSecondary : palette().textMuted}
-          />
-        </If>
-      </View>
+          <If when={activeConfigBadge()}>
+            {badge => (
+              <Text
+                style={{
+                  flexShrink: 0,
+                  color: palette().textMuted,
+                  fontSize: textSize(11),
+                  lineHeight: textLineHeight(11, 1.3),
+                  fontVariant: ["tabular-nums"],
+                }}
+              >
+                {badge()}
+              </Text>
+            )}
+          </If>
+        </View>
+      </If>
     </View>
   );
 }
 
+interface ModelParamRailOption {
+  value: string;
+  label: string;
+  accessibilityLabel: string;
+}
+
+/** Compact single-row spring-sliding segmented track for reasoning & context parameters. */
+function ModelParamRail(props: {
+  options: ReadonlyArray<ModelParamRailOption>;
+  value: string;
+  compact: boolean;
+  disabled: boolean;
+  tabular?: boolean;
+  onSelect: (value: string) => void;
+}) {
+  const frames = signal<Readonly<Record<string, { x: number; width: number }>>>({});
+  const thumbRef = signal<ViewRef | null>(null);
+  const wrap = () => props.options.length > 6;
+  const optionSignature = computed(() => props.options.map(item => item.value).join("|"));
+  effect(() => {
+    optionSignature();
+    frames.set({});
+  });
+  const activeFrame = () => (!wrap() && props.value ? frames()[props.value] : undefined);
+  const segHeight = () => (props.compact ? 30 : 26);
+
+  return (
+    <View
+      role="group"
+      style={{
+        position: "relative",
+        flexDirection: "row",
+        flexWrap: wrap() ? "wrap" : undefined,
+        alignItems: "center",
+        padding: 3,
+        gap: wrap() ? 2 : 0,
+        borderRadius: radii.md,
+        borderCurve: "continuous",
+        backgroundColor: palette().segmentedTrackBg,
+        opacity: props.disabled ? 0.55 : 1,
+      }}
+    >
+      <If when={activeFrame()}>
+        {frame => (
+          <View
+            ref={node => thumbRef.set(node)}
+            accessibilityElementsHidden
+            style={{
+              position: "absolute",
+              left: frame().x,
+              top: 3,
+              width: frame().width,
+              height: segHeight(),
+              borderRadius: radii.sm,
+              borderCurve: "continuous",
+              backgroundColor: palette().segmentedThumbBg,
+              boxShadow: palette().shadowCard,
+              pointerEvents: "none",
+            }}
+          />
+        )}
+      </If>
+      <Each of={props.options} key={opt => opt.value}>
+        {opt => {
+          const selected = () => props.value === opt().value;
+          return (
+            <View
+              role="button"
+              disabled={props.disabled}
+              accessibilityLabel={opt().accessibilityLabel}
+              accessibilityState={{ selected: selected(), pressed: selected(), disabled: props.disabled }}
+              onPress={() => {
+                if (props.disabled) return;
+                if (activeFrame() && opt().value !== props.value && !isHeadlessMotionSync() && !motionReduced()) {
+                  thumbRef()?.animateLayout({ type: "spring", stiffness: 520, damping: 44 });
+                }
+                props.onSelect(opt().value);
+              }}
+              onLayout={wrap() ? undefined : event => {
+                const { origin, size } = event.bounds;
+                const prior = frames()[opt().value];
+                if (prior?.x === origin.x && prior.width === size.width) return;
+                frames.update(all => ({ ...all, [opt().value]: { x: origin.x, width: size.width } }));
+              }}
+              style={{
+                flex: wrap() ? undefined : 1,
+                flexGrow: wrap() ? 1 : undefined,
+                minWidth: wrap() ? 48 : 0,
+                height: segHeight(),
+                paddingHorizontal: 2,
+                borderRadius: radii.sm,
+                borderCurve: "continuous",
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: selected() && !activeFrame() ? palette().segmentedThumbBg : "transparent",
+                boxShadow: selected() && !activeFrame() ? palette().shadowCard : undefined,
+                cursor: props.disabled ? "not-allowed" : "pointer",
+                userSelect: "none",
+                ...paintTransition(MOTION_DURATION.fast),
+              }}
+              focusVisibleStyle={focusRingStyle(-1)}
+            >
+              <Text
+                style={{
+                  color: selected() ? palette().text : palette().textMuted,
+                  fontSize: textSize(12),
+                  lineHeight: textLineHeight(12, 1.3),
+                  fontWeight: selected() ? "600" : "400",
+                  ...(props.tabular ? { fontVariant: ["tabular-nums"] } : {}),
+                  numberOfLines: 1,
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {opt().label}
+              </Text>
+            </View>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}
+
+interface ReasoningRailChoice {
+  value: string;
+  preset: string | null;
+  label: string;
+  accessibilityLabel: string;
+}
+
+function modelReasoningEquivalence(preset: ReasoningChoice): string {
+  const effort = reasoningEffort(preset);
+  if (preset.source !== "model_config") {
+    if (effort === "off" || effort === "none") return "effort:off";
+    if (preset.effective_effort) return `effort:${preset.effective_effort}`;
+  }
+  return `preset:${preset.id}`;
+}
+
+/** Deduplicates redundant `default` + `auto` reasoning choices into one clean single-row rail. */
+function modelReasoningPresentation(
+  choices: ReasoningChoice[],
+  selectedId: string | null,
+): { options: ReasoningRailChoice[]; selectedValue: string; activeLabel: string } {
+  const groups = new Map<string, ReasoningChoice>();
+  for (const choice of choices) {
+    const key = modelReasoningEquivalence(choice);
+    const canonical =
+      choice.effective_effort &&
+      choice.actions.some(action => action.type === "effort" && action.value === choice.effective_effort);
+    if (!groups.has(key) || canonical) groups.set(key, choice);
+  }
+  const presets = [...groups.values()];
+  const hasIntensity = presets.some(
+    choice =>
+      ["minimal", "low", "medium", "high", "xhigh", "max"].includes(reasoningEffort(choice) ?? "") ||
+      choice.actions.some(action => action.type === "budget_tokens"),
+  );
+  const automaticChoices = presets.filter(isAutomaticReasoning);
+  const autoChoice =
+    automaticChoices.find(choice => reasoningEffort(choice) !== "on") ??
+    (hasIntensity ? undefined : automaticChoices[0]);
+
+  const autoOption: ReasoningRailChoice = {
+    value: "auto",
+    preset: autoChoice?.id ?? null,
+    label: tr("common.auto"),
+    accessibilityLabel: "reasoning-option-default",
+  };
+  const options: ReasoningRailChoice[] = [];
+  let autoInserted = false;
+  for (const choice of presets) {
+    if (isAutomaticReasoning(choice)) {
+      if (!autoInserted) {
+        options.push(autoOption);
+        autoInserted = true;
+      }
+    } else {
+      options.push({
+        value: modelReasoningEquivalence(choice),
+        preset: choice.id,
+        label: reasoningPresetLabel(choice),
+        accessibilityLabel: `reasoning-option-${choice.id}`,
+      });
+    }
+  }
+  if (!autoInserted) {
+    const firstEffort = options.length > 0 && options[0].value === "effort:off" ? 1 : 0;
+    options.splice(firstEffort, 0, autoOption);
+  }
+
+  const selected = choices.find(choice => choice.id === selectedId);
+  const selectedValue = selected
+    ? isAutomaticReasoning(selected)
+      ? "auto"
+      : modelReasoningEquivalence(selected)
+    : selectedId === null
+      ? "auto"
+      : "";
+  const activeLabel = options.find(item => item.value === selectedValue)?.label ?? "";
+  return { options, selectedValue, activeLabel };
+}
+
 /**
- * Shared Reasoning Intensity + Context Length configuration panel.
- * Rendered as a floating right-side submenu on desktop (hover or click-pinned)
- * and as an inline bottom tray inside the picker on mobile (after tapping a model).
+ * Sculptural Reasoning Intensity + Context Length secondary parameter panel.
+ * Rendered as a tightly anchored hover submenu on desktop and inline bottom tray on mobile.
  */
 function ModelConfigPanelContent(props: {
   modelId: string;
@@ -12011,8 +12603,14 @@ function ModelConfigPanelContent(props: {
     if (isCurrentModel()) return pickerTargetReasoningId();
     return defaultReasoningPresetFor(props.modelId, choices(), props.deviceId);
   };
+  const reasoningView = computed(() => modelReasoningPresentation(choices(), effectiveReasoningId()));
   const currentContextTokens = () => pickerTargetContextLength();
   const customActive = () => isCustomContextLength(currentContextTokens());
+  const contextOptions = CONTEXT_LENGTH_PRESETS.map(preset => ({
+    value: String(preset.tokens),
+    label: preset.label,
+    accessibilityLabel: `context-option-${preset.tokens}`,
+  }));
 
   const applyCustomContext = () => {
     const parsed = parseContextLengthInput(modelCustomContextText());
@@ -12025,83 +12623,75 @@ function ModelConfigPanelContent(props: {
     selectContextForPickerTarget(props.modelId, parsed);
   };
 
-  const chipStyle = (selected: boolean, disabled = false): ViewStyle => ({
-    minHeight: props.compact ? 32 : 26,
-    paddingHorizontal: space.sm,
-    paddingVertical: 3,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: selected ? palette().accentBorder : palette().borderSubtle,
-    backgroundColor: selected ? palette().accentSoft : palette().panelRaised,
-    opacity: disabled ? 0.5 : 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: space.xs,
-    cursor: disabled ? "not-allowed" : "pointer",
-    userSelect: "none",
-    ...pressTransition(MOTION_DURATION.fast),
-  });
-
-  const chipTextColor = (selected: boolean) => (selected ? palette().accent : palette().textSecondary);
-
   return (
-    <View style={{ gap: space.sm }}>
-      {/* Panel header: model name + close button */}
+    <View style={{ gap: space.md }}>
+      {/* Minimal Typographic Header: model name + current/preview status */}
       <View
         style={{
           flexDirection: "row",
-          alignItems: "flex-start",
-          gap: space.xs,
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: space.sm,
           paddingBottom: space.sm,
           borderBottomWidth: 1,
           borderColor: palette().borderSubtle,
         }}
       >
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text
-            style={{
-              color: palette().text,
-              fontSize: textSize(13),
-              lineHeight: listRowTitleLineHeight(),
-              fontWeight: "600",
-              numberOfLines: 1,
-              textOverflow: "ellipsis",
-            }}
-          >
-            {header().label}
-          </Text>
-          <If when={header().subtitle}>
+        <Text
+          style={{
+            flex: 1,
+            minWidth: 0,
+            color: palette().text,
+            fontSize: textSize(13),
+            lineHeight: textLineHeight(13, 1.3),
+            fontWeight: "600",
+            numberOfLines: 1,
+            textOverflow: "ellipsis",
+          }}
+        >
+          {header().label}
+        </Text>
+        <If
+          when={isCurrentModel()}
+          else={
             <Text
               style={{
+                flexShrink: 0,
                 color: palette().textMuted,
-                fontSize: textSize(12),
-                lineHeight: textLineHeight(12, 1.35),
-                numberOfLines: 1,
-                textOverflow: "ellipsis",
+                fontSize: textSize(11),
+                lineHeight: textLineHeight(11, 1.3),
               }}
             >
-              {header().subtitle}
+              {tr("models.clickToSwitch")}
             </Text>
-          </If>
-        </View>
-        <IconButton
-          icon="close"
-          size="xs"
-          iconSize={12}
-          accessibilityLabel="model-config-close"
-          onPress={() => {
-            modelPickerTarget.set(null);
-            resetModelPickerTransientState();
-            closePickers();
-          }}
-        />
+          }
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 }}>
+            <View
+              style={{
+                width: 5,
+                height: 5,
+                borderRadius: radii.pill,
+                backgroundColor: palette().accent,
+              }}
+            />
+            <Text
+              style={{
+                color: palette().accent,
+                fontSize: textSize(11),
+                lineHeight: textLineHeight(11, 1.3),
+                fontWeight: "500",
+              }}
+            >
+              {tr("common.current")}
+            </Text>
+          </View>
+        </If>
       </View>
 
       {/* Section 1: Reasoning Intensity */}
-      <View style={{ gap: space.sm }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.chip }}>
-          <Icon name="bulb" size={13} color={palette().textMuted} />
+      <View style={{ gap: space.chip }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
           <Text
             style={{
               color: palette().textMuted,
@@ -12112,91 +12702,79 @@ function ModelConfigPanelContent(props: {
           >
             {tr("sessions.reasoning")}
           </Text>
+          <If when={!loadingReasoning() && choices().length > 0 && reasoningView().activeLabel ? reasoningView().activeLabel : ""}>
+            {label => (
+              <Text
+                style={{
+                  color: isCurrentModel() ? palette().accent : palette().textSecondary,
+                  fontSize: textSize(11),
+                  lineHeight: textLineHeight(11, 1.3),
+                  fontWeight: "500",
+                }}
+              >
+                {label()}
+              </Text>
+            )}
+          </If>
         </View>
 
         <If when={loadingReasoning()}>
-          <Text
+          <View
             style={{
-              color: palette().textMuted,
-              fontSize: textSize(12),
-              lineHeight: textLineHeight(12, 1.35),
+              height: props.compact ? 36 : 32,
+              paddingHorizontal: 10,
+              borderRadius: radii.md,
+              backgroundColor: palette().segmentedTrackBg,
+              justifyContent: "center",
             }}
           >
-            {tr("models.loadingOptions")}
-          </Text>
+            <Text
+              style={{
+                color: palette().textMuted,
+                fontSize: textSize(12),
+                lineHeight: textLineHeight(12, 1.3),
+              }}
+            >
+              {tr("models.loadingOptions")}
+            </Text>
+          </View>
         </If>
 
         <If when={!loadingReasoning() && choices().length === 0}>
-          <Text
+          <View
             style={{
-              color: palette().textMuted,
-              fontSize: textSize(12),
-              lineHeight: textLineHeight(12, 1.35),
+              height: props.compact ? 36 : 32,
+              paddingHorizontal: 10,
+              borderRadius: radii.md,
+              backgroundColor: palette().segmentedTrackBg,
+              justifyContent: "center",
             }}
           >
-            {tr("models.reasoningUnsupported")}
-          </Text>
+            <Text
+              style={{
+                color: palette().textMuted,
+                fontSize: textSize(12),
+                lineHeight: textLineHeight(12, 1.3),
+              }}
+            >
+              {tr("models.reasoningUnsupported")}
+            </Text>
+          </View>
         </If>
 
         <If when={!loadingReasoning() && choices().length > 0}>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.chip }}>
-            <View
-              role="button"
-              disabled={saving()}
-              accessibilityLabel="reasoning-option-default"
-              accessibilityState={{ selected: effectiveReasoningId() === null, pressed: effectiveReasoningId() === null, disabled: saving() }}
-              onPress={() => {
-                if (!saving()) void selectReasoningForPickerTarget(props.modelId, null);
-              }}
-              style={chipStyle(effectiveReasoningId() === null, saving())}
-              hoverStyle={saving() ? undefined : { borderColor: palette().borderStrong }}
-              activeStyle={saving() ? {} : tactileActiveStyle(0.96)}
-              focusVisibleStyle={focusRingStyle(-1)}
-            >
-              <Text
-                style={{
-                  color: chipTextColor(effectiveReasoningId() === null),
-                  fontSize: textSize(12),
-                  lineHeight: textLineHeight(12, 1.3),
-                  fontWeight: effectiveReasoningId() === null ? "500" : "400",
-                }}
-              >
-                {tr("common.default")}
-              </Text>
-            </View>
-            <Each of={choices()} key={choice => choice.id}>
-              {choice => {
-                const selected = () => effectiveReasoningId() === choice().id;
-                return (
-                  <View
-                    role="button"
-                    disabled={saving()}
-                    accessibilityLabel={`reasoning-option-${choice().id}`}
-                    accessibilityState={{ selected: selected(), pressed: selected(), disabled: saving() }}
-                    onPress={() => {
-                      if (!saving()) void selectReasoningForPickerTarget(props.modelId, choice().id);
-                    }}
-                    style={chipStyle(selected(), saving())}
-                    hoverStyle={saving() ? undefined : { borderColor: palette().borderStrong }}
-                    activeStyle={saving() ? {} : tactileActiveStyle(0.96)}
-                    focusVisibleStyle={focusRingStyle(-1)}
-                  >
-                    <Text
-                      style={{
-                        color: chipTextColor(selected()),
-                        fontSize: textSize(12),
-                        lineHeight: textLineHeight(12, 1.3),
-                        fontWeight: selected() ? "500" : "400",
-                      }}
-                    >
-                      {reasoningPresetLabel(choice())}
-                    </Text>
-                  </View>
-                );
-              }}
-            </Each>
-          </View>
+          <ModelParamRail
+            options={reasoningView().options}
+            value={reasoningView().selectedValue}
+            compact={props.compact}
+            disabled={saving()}
+            onSelect={value => {
+              const target = reasoningView().options.find(item => item.value === value);
+              if (target) void selectReasoningForPickerTarget(props.modelId, target.preset);
+            }}
+          />
         </If>
+
         <If when={modelReasoningError()}>
           {err => (
             <Text
@@ -12212,17 +12790,9 @@ function ModelConfigPanelContent(props: {
         </If>
       </View>
 
-      {/* Section 2: Context Length */}
-      <View
-        style={{
-          gap: space.sm,
-          paddingTop: space.sm,
-          borderTopWidth: 1,
-          borderColor: palette().borderSubtle,
-        }}
-      >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.chip }}>
-          <Icon name="layers" size={13} color={palette().textMuted} />
+      {/* Section 2: Context Length (symmetrical 5-slot rail + zero-shift in-place custom morph) */}
+      <View style={{ gap: space.chip }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
           <Text
             style={{
               color: palette().textMuted,
@@ -12233,112 +12803,127 @@ function ModelConfigPanelContent(props: {
           >
             {tr("models.contextLength")}
           </Text>
-          <Text
-            style={{
-              marginLeft: "auto",
-              color: palette().textSecondary,
-              fontSize: textSize(11),
-              lineHeight: textLineHeight(11, 1.3),
-              fontWeight: "500",
-              fontVariant: ["tabular-nums"],
-            }}
-          >
-            {formatContextLengthLabel(currentContextTokens())}
-          </Text>
-        </View>
-
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.chip }}>
-          <Each of={CONTEXT_LENGTH_PRESETS} key={preset => String(preset.tokens)}>
-            {preset => {
-              const selected = () => currentContextTokens() === preset().tokens;
-              return (
-                <View
-                  role="button"
-                  disabled={saving()}
-                  accessibilityLabel={`context-option-${preset().tokens}`}
-                  accessibilityState={{ selected: selected(), disabled: saving() }}
-                  onPress={() => {
-                    if (saving()) return;
-                    modelCustomContextOpen.set(false);
-                    modelCustomContextError.set("");
-                    selectContextForPickerTarget(props.modelId, preset().tokens);
-                  }}
-                  style={chipStyle(selected(), saving())}
-                  hoverStyle={saving() ? undefined : { borderColor: palette().borderStrong }}
-                  activeStyle={saving() ? {} : tactileActiveStyle(0.96)}
-                  focusVisibleStyle={focusRingStyle(-1)}
-                >
-                  <Text
-                    style={{
-                      color: chipTextColor(selected()),
-                      fontSize: textSize(12),
-                      lineHeight: textLineHeight(12, 1.3),
-                      fontWeight: selected() ? "500" : "400",
-                      fontVariant: ["tabular-nums"],
-                    }}
-                  >
-                    {preset().label}
-                  </Text>
-                </View>
-              );
-            }}
-          </Each>
-
-          <View
-            role="button"
-            disabled={saving()}
-            accessibilityLabel="context-option-custom"
-            accessibilityState={{ selected: modelCustomContextOpen() || customActive(), disabled: saving() }}
-            onPress={() => {
-              if (saving()) return;
-              modelConfigPinnedId.set(props.modelId);
-              const next = !modelCustomContextOpen();
-              modelCustomContextOpen.set(next);
-              modelCustomContextError.set("");
-              if (next) {
-                modelCustomContextText.set(
-                  customActive() ? formatContextLengthLabel(currentContextTokens()) : "",
-                );
-              }
-            }}
-            style={chipStyle(modelCustomContextOpen() || customActive(), saving())}
-            hoverStyle={saving() ? undefined : { borderColor: palette().borderStrong }}
-            activeStyle={saving() ? {} : tactileActiveStyle(0.96)}
-            focusVisibleStyle={focusRingStyle(-1)}
-          >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
             <Text
               style={{
-                color: chipTextColor(modelCustomContextOpen() || customActive()),
-                fontSize: textSize(12),
-                lineHeight: textLineHeight(12, 1.3),
-                fontWeight: modelCustomContextOpen() || customActive() ? "500" : "400",
+                color: customActive() ? palette().accent : palette().textSecondary,
+                fontSize: textSize(11),
+                lineHeight: textLineHeight(11, 1.3),
+                fontWeight: "500",
                 fontVariant: ["tabular-nums"],
               }}
             >
-              {customActive()
-                ? `${tr("models.contextCustom")} · ${formatContextLengthLabel(currentContextTokens())}`
-                : tr("models.contextCustom")}
+              {formatContextLengthLabel(currentContextTokens())}
             </Text>
+            <Text
+              style={{
+                color: palette().textMuted,
+                opacity: 0.5,
+                fontSize: textSize(11),
+                lineHeight: textLineHeight(11, 1.3),
+              }}
+            >
+              {"·"}
+            </Text>
+            <View
+              role="button"
+              disabled={saving()}
+              accessibilityLabel="context-option-custom"
+              accessibilityState={{ selected: modelCustomContextOpen() || customActive(), disabled: saving() }}
+              onPress={() => {
+                if (saving()) return;
+                modelConfigPinnedId.set(props.modelId);
+                const next = !modelCustomContextOpen();
+                modelCustomContextOpen.set(next);
+                modelCustomContextError.set("");
+                if (next) {
+                  modelCustomContextText.set(
+                    customActive() ? formatContextLengthLabel(currentContextTokens()) : "",
+                  );
+                }
+              }}
+              style={{
+                paddingHorizontal: space.xs,
+                paddingVertical: 1,
+                borderRadius: radii.xs,
+                cursor: saving() ? "not-allowed" : "pointer",
+                userSelect: "none",
+                ...paintTransition(MOTION_DURATION.fast),
+              }}
+              hoverStyle={saving() ? undefined : { backgroundColor: listRowHoverBg() }}
+              focusVisibleStyle={focusRingStyle(-1)}
+            >
+              <Text
+                style={{
+                  color: modelCustomContextOpen() || customActive() ? palette().accent : palette().textMuted,
+                  fontSize: textSize(11),
+                  lineHeight: textLineHeight(11, 1.3),
+                  fontWeight: "500",
+                }}
+              >
+                {modelCustomContextOpen() ? tr("models.contextPresets") : tr("models.contextCustom")}
+              </Text>
+            </View>
           </View>
         </View>
 
-        <If when={modelCustomContextOpen()}>
-          <View style={{ gap: space.xs, paddingTop: space.hair }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <InputBox
-                  value={modelCustomContextText()}
-                  size="sm"
-                  autoFocus={true}
-                  placeholder={tr("models.contextCustomPlaceholder")}
-                  accessibilityLabel="context-custom-input"
-                  onChange={value => {
-                    modelCustomContextText.set(value);
-                    if (modelCustomContextError()) modelCustomContextError.set("");
-                  }}
-                  onSubmit={applyCustomContext}
-                />
-              </View>
+        <If
+          when={modelCustomContextOpen()}
+          else={
+            <ModelParamRail
+              options={contextOptions}
+              value={customActive() ? "" : String(currentContextTokens())}
+              compact={props.compact}
+              disabled={saving()}
+              tabular={true}
+              onSelect={value => {
+                const tokens = Number(value);
+                if (!Number.isFinite(tokens) || tokens <= 0) return;
+                modelCustomContextOpen.set(false);
+                modelCustomContextError.set("");
+                selectContextForPickerTarget(props.modelId, tokens);
+              }}
+            />
+          }
+        >
+          <View style={{ gap: space.xs }}>
+            <View
+              style={{
+                height: props.compact ? 36 : 32,
+                paddingLeft: space.sm,
+                paddingRight: 3,
+                borderRadius: radii.md,
+                borderCurve: "continuous",
+                borderWidth: 1,
+                borderColor: palette().borderFocus,
+                backgroundColor: palette().canvasSubtle,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: space.xs,
+              }}
+            >
+              <Input
+                value={modelCustomContextText()}
+                autoFocus={true}
+                placeholder={tr("models.contextCustomPlaceholder")}
+                accessibilityLabel="context-custom-input"
+                onChange={event => {
+                  modelCustomContextText.set(event.value);
+                  if (modelCustomContextError()) modelCustomContextError.set("");
+                }}
+                onSubmit={applyCustomContext}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  height: "100%",
+                  color: palette().text,
+                  placeholderColor: palette().textMuted,
+                  caretColor: palette().accent,
+                  fontFamily: inputFontSans(),
+                  fontSize: textSize(12),
+                  lineHeight: textLineHeight(12, 1.3),
+                }}
+              />
               <Button
                 label={tr("models.apply")}
                 variant="primary"
@@ -13673,7 +14258,7 @@ function SecondaryComposerDock() {
       permissionAccessibilityLabel="secondary-permission-mode-pill"
       permissionWarningAccessibilityLabel="secondary-permission-mode-warning"
       contextAccessibilityLabel="secondary-context-usage"
-      showAgentPicker={!followed()}
+      showAgentPicker={!followed() && !isSecondaryAssistantMode()}
       showModelPicker={!followed()}
       agentLocked={() => true}
       showReasoning={!followed()}
@@ -13732,7 +14317,7 @@ function SecondaryComposerDock() {
             onSelect: fromPlus(() => openMention(secondaryMentionOwner)),
           },
           {
-            id: "secondary-composer-acp", icon: "bot", label: tr("sessions.delegateAcp"), accessibilityLabel: "secondary-composer-acp",
+            id: "secondary-composer-acp", icon: "agent", label: tr("sessions.delegateAcp"), accessibilityLabel: "secondary-composer-acp",
             onSelect: fromPlus(() => openMention(secondaryMentionOwner, "acp")),
           },
         ];
@@ -14462,7 +15047,7 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
           permissionAccessibilityLabel="btw-permission-mode-pill"
           permissionWarningAccessibilityLabel="btw-permission-mode-warning"
           contextAccessibilityLabel="btw-context-usage"
-          showAgentPicker={true}
+          showAgentPicker={!isBtwAssistantMode()}
           agentLocked={() => true}
           showModelPicker={true}
           showReasoning={true}
@@ -14504,7 +15089,7 @@ function BtwSessionPane(props?: { compact?: boolean; auxPaneHosted?: boolean }) 
               },
               {
                 id: "btw-composer-acp",
-                icon: "bot",
+                icon: "agent",
                 label: tr("sessions.delegateAcp"),
                 accessibilityLabel: "btw-composer-acp",
                 onSelect: fromPlus(() => openMention(btwMentionOwner, "acp")),

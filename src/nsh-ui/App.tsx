@@ -133,6 +133,7 @@ import {
   goForwardScene,
   initAppLocale,
   lastError,
+  libraryTab,
   forgetRecentWorkspace,
   loadMoreSessions,
   loadShellLayout,
@@ -213,6 +214,15 @@ import {
 import { applyAppearance, loadAppearance, syncAppearanceFromHost } from "./src/themeStore";
 import { loadFontPreference, loadLocalFontPreference } from "./src/fontPreferenceStore";
 import { loadContentWidth, syncContentWidthFromHost } from "./src/contentWidthStore";
+import { selectedSidebarNavId, sidebarNavEntryById, type SidebarNavEntry } from "./src/sidebarNavigation";
+import {
+  effectiveSidebarPins,
+  loadSidebarPins,
+  sidebarPinsReadOnly,
+  syncSidebarPinsFromHost,
+  unpinSidebarItem,
+} from "./src/sidebarNavigationStore";
+import { createContextMenuTrigger } from "./src/ui/touchInteraction";
 import { runAfterInitialHydration } from "./src/startupScheduler";
 import { initAccountSync } from "./src/accountSyncStore";
 // wave24-replica: account records (agents, skills, routines, cards, pets, ...).
@@ -412,7 +422,7 @@ const SCENE_META: Record<SceneId, SceneMeta> = {
   overview: { labelKey: "nav.overview", icon: "home" },
   "task-board": { labelKey: "nav.taskBoard", icon: "clock" },
   sessions: { labelKey: "nav.sessions", icon: "message-circle" },
-  assistants: { labelKey: "nav.assistants", icon: "bot" },
+  assistants: { labelKey: "nav.assistants", icon: "agent" },
   agents: { labelKey: "nav.agents", icon: "cpu" },
   skills: { labelKey: "nav.skills", icon: "sparkles" },
   routines: { labelKey: "nav.routines", icon: "calendar" },
@@ -516,6 +526,27 @@ const SEARCH_COMMANDS: ReadonlyArray<SearchCommandDef> = [
     aliases: ["routines", "go to routines", "cron", "schedule"],
     labelKey: "search.cmdRoutines",
     detailKey: "search.cmdRoutinesDetail",
+  },
+  {
+    id: "command:overview",
+    target: "overview",
+    aliases: ["overview", "home", "personal overview", "首页"],
+    labelKey: "search.cmdOverview",
+    detailKey: "search.cmdOverviewDetail",
+  },
+  {
+    id: "command:task-board",
+    target: "task-board",
+    aliases: ["task board", "todos", "tasks", "任务看板", "待办"],
+    labelKey: "search.cmdTaskBoard",
+    detailKey: "search.cmdTaskBoardDetail",
+  },
+  {
+    id: "command:library",
+    target: "library",
+    aliases: ["library", "go to library", "资源库"],
+    labelKey: "search.cmdLibrary",
+    detailKey: "search.cmdLibraryDetail",
   },
   {
     id: "command:files",
@@ -717,7 +748,7 @@ function workspaceKindIcon(ws: {
   sshHost?: string;
 }): IconName {
   const kind = (ws.workspaceKind ?? "").trim().toLowerCase();
-  if (kind === "assistant" || kind.includes("assistant")) return "bot";
+  if (kind === "assistant" || kind.includes("assistant")) return "agent";
   if (kind.includes("docker") || kind.includes("container")) return "container";
   if (kind.includes("wsl")) return "terminal";
   if (isRemoteWorkspaceRecord(ws)) return "server";
@@ -1142,8 +1173,6 @@ function SidebarPanel(props: { label: string; children: JSX.Element; footer: JSX
           flexShrink: 0,
           paddingHorizontal: 0,
           paddingTop: space.sm,
-          borderTopWidth: layout.chromeBorderWidth,
-          borderColor: palette().chromeBorder,
           gap: layout.navItemGap,
         }}
         footer={props.footer}>
@@ -1153,14 +1182,86 @@ function SidebarPanel(props: { label: string; children: JSX.Element; footer: JSX
   );
 }
 
+function PinnedSidebarItem(props: {
+  entry: () => SidebarNavEntry;
+  active: () => boolean;
+  onNavigate?: () => void;
+}) {
+  const contextAt = signal<Point | null>(null);
+  const contextTrigger = createContextMenuTrigger(pos => contextAt.set(pos));
+  const menuItems = (): DropdownMenuItem[] => {
+    const entry = props.entry();
+    return [
+      {
+        id: `sidebar-unpin-${entry.id}`,
+        label: tr("nav.unpinItem"),
+        icon: "close",
+        disabled: sidebarPinsReadOnly(),
+        accessibilityLabel: `sidebar-context-unpin-${entry.id}`,
+        onSelect: () => unpinSidebarItem(entry.id, desktopWorkbench()),
+      },
+      {
+        id: `sidebar-customize-${entry.id}`,
+        label: tr("nav.customizeSidebar"),
+        icon: "settings",
+        separator: true,
+        accessibilityLabel: `sidebar-context-customize-${entry.id}`,
+        onSelect: () => {
+          navigateScene("settings");
+          openSettingsPageLazy("appearance", "sidebar-navigation");
+          props.onNavigate?.();
+        },
+      },
+    ];
+  };
+  return (
+    <>
+      <SidebarRow
+        label={tr(props.entry().labelKey)}
+        icon={props.entry().icon}
+        active={props.active()}
+        accessibilityLabel={props.entry().accessibilityLabel}
+        onContextMenu={contextTrigger.onContextMenu}
+        onLongPress={contextTrigger.onLongPress}
+        onPress={() => {
+          props.entry().open({ spaceShortcutActive: spaceShortcutActive() });
+          props.onNavigate?.();
+        }}
+      />
+      <ContextMenuOverlay
+        open={contextAt() !== null}
+        position={contextAt()}
+        items={menuItems()}
+        onClose={() => contextAt.set(null)}
+      />
+    </>
+  );
+}
+
 /**
- * The sidebar while Super Agent is gated off: Search and Library at the top;
- * the account's devices → workspaces → sessions tree in the middle; and the
- * account row with Settings anchored at the bottom.
+ * The sidebar while Super Agent is gated off: Search and customizable pinned
+ * entries at the top; the account's devices → workspaces → sessions tree in the
+ * middle; and the account row with Settings anchored at the bottom.
  */
 function DeviceNavPanel(props: { onNavigate?: () => void }) {
   // Fit the leading icons and the trailing workspace actions with the same inset on both sides.
   const dividerInset = () => Math.min(navPanelLeftPadding() + space.sm, space.sm + space.xs);
+  const pinnedEntries = computed(() =>
+    effectiveSidebarPins(desktopWorkbench()).flatMap(id => {
+      const entry = sidebarNavEntryById(id);
+      return entry ? [entry] : [];
+    }),
+  );
+  const activePinnedId = computed(() =>
+    selectedSidebarNavId(
+      pinnedEntries().map(entry => entry.id),
+      {
+        scene: activeScene(),
+        libraryTab: libraryTab(),
+        spaceShortcutActive: spaceShortcutActive(),
+      },
+    ),
+  );
   return (
     <SidebarPanel label={tr("nav.sessions")} footer={<AccountRow />}>
       <View style={{ paddingLeft: navPanelLeftPadding(), paddingRight: space.sm, gap: layout.navItemGap, flexShrink: 0 }}>
@@ -1183,26 +1284,19 @@ function DeviceNavPanel(props: { onNavigate?: () => void }) {
             </View>
           );
         })()}
-        <View style={{ marginTop: space.sm, gap: layout.navItemGap }}>
-          <SidebarRow
-            label={tr(desktopWorkbench() ? "nav.overview" : "nav.library")}
-            icon={desktopWorkbench() ? "home" : "package"}
-            active={activeScene() === (desktopWorkbench() ? "overview" : "library") && !spaceShortcutActive()}
-            accessibilityLabel={desktopWorkbench() ? "nav-overview" : "nav-library"}
-            onPress={() => {
-              if (spaceShortcutActive()) closeSpacePage();
-              navigateScene(desktopWorkbench() ? "overview" : "library");
-              props.onNavigate?.();
-            }}
-          />
-          <If when={desktopWorkbench()}>
-            <SidebarRow label={tr("nav.taskBoard")} icon="clock" active={activeScene() === "task-board"}
-              accessibilityLabel="nav-task-board" onPress={() => {
-                navigateScene("task-board");
-                props.onNavigate?.();
-              }} />
-          </If>
-        </View>
+        <If when={pinnedEntries().length > 0}>
+          <View testID="sidebar-pinned-items" style={{ marginTop: space.sm, gap: layout.navItemGap }}>
+            <Each of={pinnedEntries()} key={entry => entry.id}>
+              {entry => (
+                <PinnedSidebarItem
+                  entry={entry}
+                  active={() => activePinnedId() === entry().id}
+                  onNavigate={props.onNavigate}
+                />
+              )}
+            </Each>
+          </View>
+        </If>
       </View>
       <View
         style={{
@@ -2573,10 +2667,13 @@ const COMMAND_ICONS: Readonly<Record<string, IconName>> = {
   "": "edit",
   openbitfun: "sparkles",
   "all-sessions": SCENE_META["all-sessions"].icon,
-  assistants: "bot",
+  assistants: "agent",
   agents: "shapes",
   skills: "bolt",
   routines: "clock",
+  overview: "home",
+  "task-board": "clock",
+  library: "package",
   files: "folder",
   git: "git-branch",
   terminal: "terminal",
@@ -3557,6 +3654,7 @@ function StudioApp() {
   const localAppearanceReady = loadAppearance();
   void loadLocalFontPreference();
   const localContentWidthReady = loadContentWidth();
+  const localSidebarPinsReady = loadSidebarPins();
   void loadBtwClosePreference();
   initAccountRecords();
   void loadShellLayout();
@@ -3589,6 +3687,7 @@ function StudioApp() {
     void localAppearanceReady.then(() => syncAppearanceFromHost({ initial: true }));
     void loadFontPreference();
     void localContentWidthReady.then(() => syncContentWidthFromHost());
+    void localSidebarPinsReady.then(() => syncSidebarPinsFromHost());
     initAccountSync();
     ensureQuickActions();
     void loadAccountState();
