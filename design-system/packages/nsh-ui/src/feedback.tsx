@@ -98,14 +98,19 @@ export function Dialog(props: DialogProps) {
   return <NativeDialog open={props.open} role={props.alert ? "alertdialog" : "dialog"} accessibilityLabel={props.title}
     accessibilityDescription={props.description} testID={props.testID} animation="fade"
     closeOnEscape={props.dismissible !== false} closeOnBackdropPress={props.dismissible !== false}
-    onOpenChange={event => props.onOpenChange(event.open)} backdropStyle={{ backgroundColor: token("color.overlay.scrim") }}
-    style={[overlayFrameStyle("dialog"), { width: Math.max(0, width()),
-      maxHeight: Math.max(0, windowSize().height - gutter() * 2), minHeight: 0, overflow: "hidden" }, props.style]}>
-    <DialogHeader title={props.title} description={props.description} actions={props.headerActions} />
-    <If when={props.children != null}><DialogBody scroll={props.scroll} contentStyle={{ paddingHorizontal: gutter() }}>
-      {props.children}
-    </DialogBody></If>
-    <If when={props.footer != null}><DialogFooter>{props.footer}</DialogFooter></If>
+    onOpenChange={event => props.onOpenChange(event.open)}
+    backdropTestID={props.testID ? `${props.testID}-backdrop` : undefined}
+    backdropStyle={{ backgroundColor: token("color.overlay.scrim") }}
+    style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0,
+      alignItems: "center", justifyContent: "center", pointerEvents: "box-none" }}>
+    <View style={[overlayFrameStyle("dialog"), { width: Math.max(0, width()),
+      maxHeight: Math.max(0, windowSize().height - gutter() * 2), minHeight: 0, flexShrink: 1, overflow: "hidden" }, props.style]}>
+      <DialogHeader title={props.title} description={props.description} actions={props.headerActions} />
+      <If when={props.children != null}><DialogBody scroll={props.scroll} contentStyle={{ paddingHorizontal: gutter() }}>
+        {props.children}
+      </DialogBody></If>
+      <If when={props.footer != null}><DialogFooter>{props.footer}</DialogFooter></If>
+    </View>
   </NativeDialog>;
 }
 

@@ -25,8 +25,23 @@ test("the catalog renders every registered component through the catalog entry",
   }
 });
 
-test("confirmation runs the pending action and dismisses the dialog", async () => {
+test("confirmation stays centered when resized and supports dismissal and confirmation", async () => {
   const app = await openSpecimen("ConfirmDialog");
+  await app.press("role:button[Remove workspace]");
+  const description = "text:Remove the workspace from your list?";
+  await app.waitFor(description);
+  const before = app.layout(description)!;
+  expect(before.x).toBeGreaterThan(160);
+  expect(before.y).toBeGreaterThan(120);
+
+  await app.setViewport(1280, 660);
+  const after = app.layout(description)!;
+  expect(Math.abs(after.x - before.x - 128)).toBeLessThanOrEqual(1);
+  expect(Math.abs(after.y - before.y + 80)).toBeLessThanOrEqual(1);
+
+  await app.press("id:remove-workspace-dialog-backdrop", { position: { x: 10, y: 10 } });
+  await app.waitFor(description, { state: "gone" });
+  expect(app.shows("text:Workspace removed")).toBe(false);
   await app.press("role:button[Remove workspace]");
   await app.press("role:button[Remove]");
   await app.waitFor("text:Workspace removed");

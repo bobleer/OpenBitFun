@@ -85,7 +85,7 @@ export function baseSpecimens() {
     Combobox: () => surface(<><ui.Combobox label="Workspace" options={options} placeholder="Select a workspace" clearable clearLabel="Clear"
       testID="demo-combo" onValueChange={value => message.set(value ?? "Cleared")} />{text(message())}</>),
     ConfirmDialog: () => surface(<>{button("Remove workspace", () => open.set(true))}
-      <ui.ConfirmDialog title="Remove workspace" message="Remove the workspace from your list?" open={open()} type="danger"
+      <ui.ConfirmDialog title="Remove workspace" message="Remove the workspace from your list?" open={open()} type="danger" testID="remove-workspace-dialog"
         onConfirm={() => { message.set("Workspace removed"); }} onOpenChange={open.set} confirmText="Remove" cancelText="Cancel" />{text(message())}</>),
     InlineConfirmBar: () => surface(<ui.InlineConfirmBar message="Restore the workspace?" confirmLabel="Restore"
       cancelLabel="Cancel" onConfirm={() => message.set("Restored")} onCancel={() => message.set("Canceled")} />),
