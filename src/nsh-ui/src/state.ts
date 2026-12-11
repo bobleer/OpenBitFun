@@ -1,3 +1,5 @@
+import { applySteeringReceipt, dismissSteeringBubble, reconcileSteeringBubbles, showSteeringBubble } from "./steeringBubbles";
+import { midTurnSendPolicy } from "./sendPolicyStore";
 import { beginExternalContinuation, externalSubmissionId, notifyExternalSessionPreferencesChanged, primaryExternalHistory } from "./externalSessionHistory";
 import { transferComposerDraft } from "./composerDraftStore";
 // Application state. NSH components run once, so the store is plain signals and
@@ -812,6 +814,7 @@ const primaryTranscriptWindow = createTranscriptWindow({
   },
   captureReadStart: key => untracked(() => contextUsage()[key]),
   onTailCommit: ({ sessionId, key, deviceId, view, turns, usageAtReadStart, customOnCommit }) => {
+    reconcileSteeringBubbles(key, turns);
     if (view.isSubagent) rememberSubagentSession(key);
     restoreContextUsage(key, view.contextUsage, usageAtReadStart as ReturnType<typeof contextUsage>[string]);
     primaryExternalHistory.update(key, view.externalHistory);
@@ -2309,10 +2312,14 @@ export async function sendTurn(
   const continueFromTurnId = source?.viewedTurnId;
   const finishContinuation = continueFromTurnId ? beginExternalContinuation(origin) : undefined;
   if (finishContinuation === null) return null;
-  const clientTurnId = continueFromTurnId ? externalSubmissionId(draft, continueFromTurnId, createClientTurnId) : !running && !external?.execution ? (options?.turnId || createClientTurnId()) : options?.turnId;
+  const clientTurnId = continueFromTurnId ? externalSubmissionId(draft, continueFromTurnId, createClientTurnId) : !external?.execution ? (options?.turnId || createClientTurnId()) : options?.turnId;
   const pendingRefDraft = message.userMessageMetadata && references.length
     ? { text: displayBody, references }
     : undefined;
+  const followup = running && !source && !references.length && clientTurnId
+    ? { sessionKey: origin, turnId: clientTurnId, text: effectiveDisplayText, images: outgoingImages, createdAt: Date.now() }
+    : null;
+  const previewSteering = followup && (sendDuringTurn ?? midTurnSendPolicy(device || undefined)) === "immediate";
   let restoreDraft = () => {};
   // Clear the text and attachments as one revision, even if the view switches
   // panes before the runtime accepts or refuses it.
@@ -2326,6 +2333,7 @@ export async function sendTurn(
       ...(!usesExplicitFiles && draft.files.length ? { files: [] } : {}),
     });
     if (!usesExplicitAttachments) attachmentNotice.set("");
+    if (previewSteering) showSteeringBubble(followup);
     if (!running && !source) {
       // Optimistic: the pending bubble (with its images & pre-minted turnId) stays
       // seamlessly across TTFT, `dialog-turn-started`, and settlement with zero key change,
@@ -2386,6 +2394,8 @@ export async function sendTurn(
         return;
       }
       outcome = result.outcome;
+      if (followup && applySteeringReceipt(followup, result, Boolean(previewSteering), runningTurns()[origin])) return;
+      if (result.outcome === "failed") throw new Error(result.error || tr("genui.sendFailed"));
       if (!target.isVisible()) return;
       if (result.outcome === "started") {
         bindPendingTurnId(sessionId, result.turnId, effectiveDisplayText, outgoingImages);
@@ -2406,9 +2416,10 @@ export async function sendTurn(
             ...(pendingRefDraft ? { referenceDraft: pendingRefDraft } : {}),
           });
         }
-        if (result.outcome === "steered") void loadTurns(sessionId, { silent: true });
+        if (result.outcome === "steered" && !result.queueItemId) void loadTurns(sessionId, { silent: true });
       }
     } catch (error) {
+      if (followup) dismissSteeringBubble(origin, followup.turnId);
       if (!running) clearPendingTurn(sessionId, origin, clientTurnId);
       restoreDraft();
       if (target.isVisible()) {

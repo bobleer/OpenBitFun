@@ -1514,21 +1514,18 @@ fn remote_dialog_submit_outcome_from_user_message(
         UserMessageSubmitOutcome::Queued {
             session_id,
             turn_id,
+        }
+        | UserMessageSubmitOutcome::Steered {
+            session_id,
+            queue_item_id: turn_id,
+            ..
         } => {
+            // Remote callers watch the newly admitted turn for its own reply.
             remote_dialog_submit_outcome_from_scheduler(RemoteDialogSchedulerOutcomeFact::Queued {
                 session_id,
                 turn_id,
             })
         }
-        UserMessageSubmitOutcome::Steered {
-            session_id,
-            turn_id,
-            steering_id,
-        } => RemoteDialogSubmitOutcome::Steered {
-            session_id,
-            turn_id,
-            steering_id,
-        },
     }
 }
 
@@ -5408,14 +5405,14 @@ mod tests {
                 session_id: "s".into(),
                 turn_id: "running".into(),
                 steering_id: "steer".into(),
+                queue_item_id: "next".into(),
             },
         );
         assert_eq!(
             steered,
-            RemoteDialogSubmitOutcome::Steered {
+            RemoteDialogSubmitOutcome::Queued {
                 session_id: "s".into(),
-                turn_id: "running".into(),
-                steering_id: "steer".into(),
+                turn_id: "next".into(),
             }
         );
         let queued = remote_dialog_submit_outcome_from_user_message(

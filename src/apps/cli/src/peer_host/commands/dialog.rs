@@ -1084,11 +1084,13 @@ pub(crate) async fn submit_user_message(
         UserMessageSubmitOutcome::Steered {
             turn_id,
             steering_id,
+            queue_item_id,
             ..
         } => json!({
             "outcome": "steered",
             "turnId": turn_id,
             "steeringId": steering_id,
+            "queueItemId": queue_item_id,
         }),
         UserMessageSubmitOutcome::Queued { turn_id, .. } => json!({
             "outcome": "queued",

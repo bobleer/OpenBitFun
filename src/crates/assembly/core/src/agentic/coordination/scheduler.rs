@@ -925,6 +925,7 @@ impl DialogScheduler {
                 resolved_turn_id.clone(),
                 queued_turn,
                 false,
+                None,
             )
             .await;
         if result.is_err() {
@@ -1307,8 +1308,14 @@ impl DialogScheduler {
         reject_if_busy: bool,
     ) -> Result<DialogSubmitOutcome, SchedulerSubmitError> {
         let _operation_guard = self.lock_session_operation(&session_id).await;
-        self.submit_queued_turn_locked(session_id, resolved_turn_id, queued_turn, reject_if_busy)
-            .await
+        self.submit_queued_turn_locked(
+            session_id,
+            resolved_turn_id,
+            queued_turn,
+            reject_if_busy,
+            None,
+        )
+        .await
     }
 
     async fn submit_queued_turn_locked(
@@ -1317,6 +1324,7 @@ impl DialogScheduler {
         resolved_turn_id: String,
         mut queued_turn: QueuedTurn,
         reject_if_busy: bool,
+        steer_target: Option<&str>,
     ) -> Result<DialogSubmitOutcome, SchedulerSubmitError> {
         if !self
             .host_queue
@@ -1603,7 +1611,19 @@ impl DialogScheduler {
 
             DialogSubmitQueueAction::EnqueueForActiveTurn => {
                 let accepted_agent_type = queued_turn.agent_type.clone();
-                self.enqueue(&session_id, queued_turn.clone())?;
+                if let Some(target) = steer_target.filter(|target| {
+                    self.active_dialog_turn_id(&session_id).as_deref() == Some(*target)
+                }) {
+                    self.ensure_queue_capacity(&session_id)?;
+                    self.hold_for_steering(
+                        &session_id,
+                        &resolved_turn_id,
+                        target,
+                        queued_turn.clone(),
+                    )?;
+                } else {
+                    self.enqueue(&session_id, queued_turn.clone())?;
+                }
                 self.abandon_interrupted_turn_after_enqueue(
                     &session_id,
                     &resolved_turn_id,
@@ -2015,12 +2035,16 @@ impl DialogScheduler {
 
     // ── Private helpers ──────────────────────────────────────────────────────
 
-    fn enqueue(&self, session_id: &str, queued_turn: QueuedTurn) -> Result<(), String> {
-        // Called under the session operation lock: held user messages consume
-        // the same capacity as physical queue entries, including for old producers.
+    fn ensure_queue_capacity(&self, session_id: &str) -> Result<(), String> {
+        // Called under the session operation lock, after any competing producers.
         if self.queue_depth(session_id) >= self.execution.queues.max_depth() {
             return Err("Message queue is full".into());
         }
+        Ok(())
+    }
+
+    fn enqueue(&self, session_id: &str, queued_turn: QueuedTurn) -> Result<(), String> {
+        self.ensure_queue_capacity(session_id)?;
         let priority = queued_turn.policy.queue_priority;
         let new_len = match self
             .execution
@@ -3151,6 +3175,19 @@ impl DialogScheduler {
         request: AgentDialogTurnRequest,
         reject_if_busy: bool,
     ) -> PortResult<DialogSubmitOutcome> {
+        let session_id = request.session_id.clone();
+        let (turn_id, turn, reject_if_busy) =
+            self.prepare_agent_dialog_turn(request, reject_if_busy)?;
+        self.submit_queued_turn(session_id, turn_id, turn, reject_if_busy)
+            .await
+            .map_err(SchedulerSubmitError::into_port_error)
+    }
+
+    fn prepare_agent_dialog_turn(
+        &self,
+        request: AgentDialogTurnRequest,
+        reject_if_busy: bool,
+    ) -> PortResult<(String, QueuedTurn, bool)> {
         let (execution, reject_if_busy) = match &request.execution {
             AgentDialogTurnExecution::Standard => (QueuedTurnExecution::Standard, reject_if_busy),
             AgentDialogTurnExecution::FreshExternalSubagent {
@@ -3230,14 +3267,7 @@ impl DialogScheduler {
             execution,
         };
 
-        self.submit_queued_turn(
-            request.session_id,
-            resolved_turn_id,
-            queued_turn,
-            reject_if_busy,
-        )
-        .await
-        .map_err(SchedulerSubmitError::into_port_error)
+        Ok((resolved_turn_id, queued_turn, reject_if_busy))
     }
 }
 

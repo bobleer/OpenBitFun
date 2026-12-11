@@ -1170,6 +1170,7 @@ export interface SubmitUserMessageResult {
   turnId: string;
   forkedSessionId?: string;
   error?: string;
+  /** On a steered receipt this is the successor turn. Older inline-only hosts omit it. */
   queueItemId?: string;
   steeringId?: string;
 }

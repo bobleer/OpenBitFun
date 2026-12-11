@@ -101,11 +101,12 @@ impl From<UserMessageSubmitOutcome> for SubmitUserMessageResponse {
             UserMessageSubmitOutcome::Steered {
                 turn_id,
                 steering_id,
+                queue_item_id,
                 ..
             } => Self {
                 outcome: "steered",
                 turn_id,
-                queue_item_id: None,
+                queue_item_id: Some(queue_item_id),
                 steering_id: Some(steering_id),
                 forked_session_id: None,
                 error: None,
@@ -807,11 +808,12 @@ mod tests {
             session_id: "s".into(),
             turn_id: "running".into(),
             steering_id: "steer".into(),
+            queue_item_id: "next".into(),
         }
         .into();
         assert_eq!(
             serde_json::to_value(&steered).unwrap(),
-            serde_json::json!({"outcome": "steered", "turnId": "running", "steeringId": "steer"})
+            serde_json::json!({"outcome": "steered", "turnId": "running", "steeringId": "steer", "queueItemId": "next"})
         );
         let started: SubmitUserMessageResponse = UserMessageSubmitOutcome::Started {
             session_id: "s".into(),

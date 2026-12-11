@@ -290,6 +290,7 @@ import {
   modelPickerOpen,
 } from "../modelStore";
 import { remoteWorkspaceAliasOf } from "../sshRemoteStore";
+import { steeringBubblesFor } from "../steeringBubbles";
 import { ensureSendPolicy, midTurnSendPolicy } from "../sendPolicyStore";
 import { runAfterInitialHydration } from "../startupScheduler";
 import {
@@ -4497,6 +4498,7 @@ const primaryTranscriptBlocks = computed<TranscriptBlockProjection>(() => {
     pendingTurnId: pendingIsDistinctNextTurn ? "" : pendingMatches ? pending?.turnId ?? "" : "",
     userPrompt: activeUserPrompt,
     ...(trailingPendingTurn ? { trailingPendingTurn } : {}),
+    steeringBubbles: steeringBubblesFor(openKey),
     steeredMessages: liveMatches ? live?.steeredMessages : undefined,
     liveDisplayBlocks: liveDisplayBlocks(),
     awaitingResponse: primaryAwaitingResponse(),
@@ -5588,6 +5590,8 @@ function Transcript() {
     );
     const pending = pendingTurnState();
     const pendingMatches = Boolean(pending && (!pending.sessionKey || !openKey || pending.sessionKey === openKey));
+    const preview = steeringBubblesFor(openKey).at(-1);
+    if (preview) return `${openKey}|turn:${preview.turnId}|steer:0`;
     return livePromptTriggerKey({
       sessionKey: openKey,
       liveTurnId: liveMatches ? live?.turnId : null,
@@ -12596,7 +12600,10 @@ function SessionQuestionCard(props: { prompt: () => QuestionPrompt; device: () =
   );
 }
 
-const queuedForActive = computed(() => queueForSession(activeSessionId()));
+const queuedForActive = computed(() => {
+  const bubbles = steeringBubblesFor(activeSessionKey());
+  return queueForSession(activeSessionId()).filter(item => !bubbles.some(bubble => bubble.turnId === item.id));
+});
 
 async function runQuickAction(id: string): Promise<void> {
   if (!activeSessionId() || runningTurnId()) return;
@@ -13243,6 +13250,7 @@ const secondaryTranscriptBlocks = computed<TranscriptBlockProjection>(() => {
     pendingTurnId: pendingIsDistinctNextTurn ? "" : pendingMatches ? pending?.turnId ?? "" : "",
     userPrompt: activeUserPrompt,
     ...(trailingPendingTurn ? { trailingPendingTurn } : {}),
+    steeringBubbles: steeringBubblesFor(openKey),
     steeredMessages: liveMatches ? live?.steeredMessages : undefined,
     liveDisplayBlocks: secondaryLiveDisplayBlocks(),
     awaitingResponse: secondaryAwaitingResponse(),
@@ -13364,6 +13372,8 @@ function SecondaryTranscript() {
     );
     const pending = secondaryPendingTurnState();
     const pendingMatches = Boolean(pending && (!pending.sessionKey || !openKey || pending.sessionKey === openKey));
+    const preview = steeringBubblesFor(openKey).at(-1);
+    if (preview) return `${openKey}|turn:${preview.turnId}|steer:0`;
     return livePromptTriggerKey({
       sessionKey: openKey,
       liveTurnId: liveMatches ? live?.turnId : null,

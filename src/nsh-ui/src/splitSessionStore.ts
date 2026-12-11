@@ -1,3 +1,5 @@
+import { applySteeringReceipt, dismissSteeringBubble, reconcileSteeringBubbles, showSteeringBubble } from "./steeringBubbles";
+import { midTurnSendPolicy } from "./sendPolicyStore";
 import { contextUsage, restoreContextUsage } from "./composerStatusStore";
 import {
   beginExternalContinuation,
@@ -131,6 +133,7 @@ const secondaryTranscriptWindow = createTranscriptWindow({
   },
   captureReadStart: key => untracked(() => contextUsage()[key]),
   onTailCommit: ({ sessionId, key, deviceId, view, turns, usageAtReadStart, customOnCommit }) => {
+    reconcileSteeringBubbles(key, turns);
     if (view.isSubagent) rememberSubagentSession(key);
     restoreContextUsage(key, view.contextUsage, usageAtReadStart as ReturnType<typeof contextUsage>[string]);
     secondaryExternalHistory.update(key, view.externalHistory);
@@ -734,10 +737,14 @@ export async function sendSecondaryTurn(
   const continueFromTurnId = source?.viewedTurnId;
   const finishContinuation = continueFromTurnId ? beginExternalContinuation(origin) : undefined;
   if (finishContinuation === null) return null;
-  const clientTurnId = continueFromTurnId ? externalSubmissionId(draft, continueFromTurnId, createClientTurnId) : !running && !external?.execution ? (options?.turnId || createClientTurnId()) : options?.turnId;
+  const clientTurnId = continueFromTurnId ? externalSubmissionId(draft, continueFromTurnId, createClientTurnId) : !external?.execution ? (options?.turnId || createClientTurnId()) : options?.turnId;
   const pendingRefDraft = message.userMessageMetadata && references.length
     ? { text: displayBody, references }
     : undefined;
+  const followup = running && !source && !references.length && clientTurnId
+    ? { sessionKey: origin, turnId: clientTurnId, text: message.displayText, images: outgoingImages, createdAt: Date.now() }
+    : null;
+  const previewSteering = followup && (sendDuringTurn ?? midTurnSendPolicy(device || undefined)) === "immediate";
   let restoreDraft = () => {};
   batch(() => {
     secondaryTurnError.set("");
@@ -748,6 +755,7 @@ export async function sendSecondaryTurn(
       ...(!retry && draft.images.length ? { images: [] } : {}),
       ...(!retry && draft.files.length ? { files: [] } : {}),
     });
+    if (previewSteering) showSteeringBubble(followup);
     if (!running && !source) {
       setSecondaryPendingTurn(sessionId, message.displayText, clientTurnId, outgoingImages, pendingRefDraft);
     }
@@ -806,6 +814,8 @@ export async function sendSecondaryTurn(
         return;
       }
       outcome = result.outcome;
+      if (followup && applySteeringReceipt(followup, result, Boolean(previewSteering), runningTurns()[origin])) return;
+      if (result.outcome === "failed") throw new Error(result.error || tr("genui.sendFailed"));
       if (!target.isVisible()) return;
       if (result.outcome === "started") {
         bindSecondaryPendingTurnId(sessionId, result.turnId, message.displayText, outgoingImages);
@@ -816,9 +826,10 @@ export async function sendSecondaryTurn(
         if (result.outcome === "queued" && references.length && secondarySessionKey() === origin) {
           secondarySendNotice.set(tr("sessions.sessionReferenceQueues"));
         }
-        if (result.outcome === "steered") void loadSecondaryTurns(sessionId, { silent: true });
+        if (result.outcome === "steered" && !result.queueItemId) void loadSecondaryTurns(sessionId, { silent: true });
       }
     } catch (error) {
+      if (followup) dismissSteeringBubble(origin, followup.turnId);
       if (!running) clearSecondaryPendingTurn(sessionId, origin, clientTurnId);
       restoreDraft();
       if (target.isVisible()) {

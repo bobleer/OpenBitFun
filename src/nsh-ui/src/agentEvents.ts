@@ -13,6 +13,7 @@
 //    `dialog-turn-started` -> out-of-order chunks -> session switch/park ->
 //    running-turn journal hydration -> live steering -> atomic settlement).
 
+import { dismissSteeringBubble, steeringBubblesFor } from "./steeringBubbles";
 import {
   batch,
   computed,
@@ -2100,11 +2101,22 @@ export function subscribeAgentEvents(): void {
             ? payload.user_input
             : undefined;
 
+    const preview = running ? steeringBubblesFor(key).find(bubble => bubble.turnId === running) : undefined;
     const slot = sessionId ? slotForSession(sessionId) : primarySlot;
     if (slot) {
       const targetSession = sessionId || slot.getSessionId() || "";
-      applyTurnStartedToSlot(slot, targetSession, running, userInput, dequeuedImages);
+      batch(() => {
+        if (preview) {
+          slot.setPendingTurn(targetSession, preview.text, preview.turnId, preview.images);
+          dismissSteeringBubble(key, preview.turnId);
+        }
+        applyTurnStartedToSlot(slot, targetSession, running, userInput, dequeuedImages);
+      });
       return;
+    }
+    if (preview) {
+      dequeuedImages = preview.images;
+      dismissSteeringBubble(key, preview.turnId);
     }
 
     if (sessionId) {
@@ -2112,7 +2124,7 @@ export function subscribeAgentEvents(): void {
       parkedTurns.set(key, {
         sessionId,
         turnId: running,
-        userText: userInput ?? existingParked?.userText ?? "",
+        userText: preview?.text ?? userInput ?? existingParked?.userText ?? "",
         ...(dequeuedImages.length
           ? { images: dequeuedImages }
           : existingParked?.images
@@ -2368,6 +2380,7 @@ export function subscribeAgentEvents(): void {
     forgetSubagentSession(key);
     clearPromptSuggestion(sessionId, eventOrigin);
     forgetComposerDraft(sessionKey(sessionId, eventOrigin));
+    dismissSteeringBubble(key);
     forgetQueueForSession(sessionId);
     clearReviewQueue(key);
     removeSessionFromEvent(sessionId, eventOrigin);

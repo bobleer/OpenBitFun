@@ -2,6 +2,7 @@
 // turn state into flat virtualized `<List>` rows with stable cell keys across
 // live streaming -> persisted settle handoff.
 
+import type { SteeringBubble } from "../steeringBubbles";
 import type { TranscriptTurnView } from "../api";
 import {
   getLiveRoundText,
@@ -246,6 +247,7 @@ export interface LiveTurnProjectionInput {
     awaitingResponse: boolean;
     waitingStartedAt: () => number | undefined;
   };
+  steeringBubbles?: readonly SteeringBubble[];
   steeredMessages?: readonly LiveSteeredMessage[];
   liveDisplayBlocks: ReadonlyArray<LiveDisplayBlock>;
   awaitingResponse: boolean;
@@ -1072,7 +1074,8 @@ export function buildTranscriptBlockProjection(
   }
 
   if (liveTurnInput) {
-    const liveProjected = blocksForLiveTurn(liveTurnInput);
+    const starting = liveTurnInput.steeringBubbles?.find(bubble => bubble.turnId === liveTurnInput.liveTurnId);
+    const liveProjected = blocksForLiveTurn(starting ? { ...liveTurnInput, userPrompt: starting } : liveTurnInput);
     if (liveProjected) {
       if (!firstIndexByTurnKey.has(liveProjected.turnRow.key)) {
         railTurnRows.push(liveProjected.turnRow);
@@ -1099,6 +1102,22 @@ export function buildTranscriptBlockProjection(
           railTurnRows.push(pendingProjected.turnRow);
         }
         appendTurnBlocks(pendingProjected.turnRow.key, pendingProjected.blocks);
+      }
+    }
+    for (const bubble of liveTurnInput.steeringBubbles ?? []) {
+      if (firstIndexByTurnId.has(bubble.turnId)) continue;
+      const preview = blocksForLiveTurn({
+        ...liveTurnInput,
+        liveTurnId: bubble.turnId,
+        userPrompt: bubble,
+        liveDisplayBlocks: [],
+        steeredMessages: [],
+        awaitingResponse: false,
+        reserveFooterSpace: false,
+      });
+      if (preview) {
+        railTurnRows.push(preview.turnRow);
+        appendTurnBlocks(preview.turnRow.key, preview.blocks);
       }
     }
   }

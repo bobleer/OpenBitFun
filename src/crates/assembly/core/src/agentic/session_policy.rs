@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 /// What a user message written while a turn runs does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UserMessageRoute {
-    /// Inject the message into the running turn at its next model round.
+    /// Hand the running turn over to the submitted user turn at the next round boundary.
     Steer { turn_id: String },
     /// Submit as a new turn: it starts now when the session is idle, or waits
     /// in the host queue behind the running turn.
