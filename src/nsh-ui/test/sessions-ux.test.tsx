@@ -1032,6 +1032,12 @@ test("a user message rolls back without resending", async () => {
   await app.press("id:message-actions-turn-2");
   await app.press("Rollback to before this turn");
   await app.waitFor("Rollback to before turn 2?");
+  const dialogTitle = app.layout("text:Rollback to before turn 2?")!;
+  const confirmButton = app.layout("id:message-history-confirm")!;
+  expect(dialogTitle.x).toBeGreaterThan(400);
+  expect(dialogTitle.y).toBeGreaterThan(250);
+  expect(confirmButton.x).toBeGreaterThan(400);
+  expect(confirmButton.y).toBeGreaterThan(250);
   expect(app.shows("Undo all file modifications from that turn onwards")).toBe(true);
   expect(app.shows("Delete that turn and all following dialog records (irreversible)")).toBe(true);
   expect(app.shows("rerun-input")).toBe(false);

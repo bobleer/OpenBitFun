@@ -47,6 +47,53 @@ test("confirmation stays centered when resized and supports dismissal and confir
   await app.waitFor("text:Workspace removed");
 });
 
+test("modal stays centered when resized and dismisses on backdrop press", async () => {
+  const app = await openSpecimen("Modal");
+  await app.press("id:open-component-dialog");
+  const title = "text:Settings";
+  await app.waitFor(title);
+  const before = app.layout(title)!;
+  expect(before.x).toBeGreaterThan(200);
+  expect(before.y).toBeGreaterThan(180);
+
+  await app.setViewport(1280, 660);
+  const after = app.layout(title)!;
+  expect(Math.abs(after.x - before.x - 128)).toBeLessThanOrEqual(1);
+  expect(Math.abs(after.y - before.y + 80)).toBeLessThanOrEqual(1);
+
+  await app.press("id:demo-modal-backdrop", { position: { x: 10, y: 10 } });
+  await app.waitFor(title, { state: "gone" });
+});
+
+test("inline delete confirm keeps the delete button style and geometry", async () => {
+  const app = await openSpecimen("InlineDeleteConfirm");
+  const idleButton = "role:button[Remove workspace]";
+  const idleLayout = app.layout(idleButton)!;
+  const idleStyle = app.viewStyle(idleButton)!;
+  expect(idleLayout.height).toBeGreaterThan(0);
+
+  await app.press(idleButton);
+  await app.waitFor("delete-inline-confirm");
+  const confirmButton = "delete-inline-confirm-ok";
+  const cancelButton = "delete-inline-cancel";
+  const confirmLayout = app.layout(confirmButton)!;
+  const cancelLayout = app.layout(cancelButton)!;
+  const groupStyle = app.viewStyle("delete-inline-confirm")!;
+  const confirmStyle = app.viewStyle(confirmButton)!;
+  const cancelStyle = app.viewStyle(cancelButton)!;
+  expect(confirmLayout.height).toBe(idleLayout.height);
+  expect(cancelLayout.height).toBe(idleLayout.height);
+  expect(groupStyle.backgroundColor ?? null).toBeNull();
+  expect(confirmStyle.backgroundColor).toBe(idleStyle.backgroundColor);
+  expect(cancelStyle.backgroundColor ?? null).toBeNull();
+
+  await app.press(cancelButton);
+  await app.waitFor(idleButton);
+  await app.press(idleButton);
+  await app.press(confirmButton);
+  await app.waitFor("text:Workspace removed");
+});
+
 test("the native action menu stays near its trigger and confirms in place", async () => {
   const app = await openSpecimen("DropdownMenu");
   const trigger = app.layout("Workspace actions");

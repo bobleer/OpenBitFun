@@ -927,23 +927,15 @@ function SubmissionRow(props: { item: () => MarketSubmission; first: boolean }) 
                 onConfirmingChange={next =>
                   confirmingWithdrawId.set(next ? props.item().submissionId : null)
                 }
+                label={tr("market.submissions.withdraw")}
+                variant="secondary"
                 size="xs"
+                pill={false}
                 loading={withdrawingSubmissionId() === props.item().submissionId}
                 disabled={Boolean(withdrawingSubmissionId())}
+                accessibilityLabel={`submission-withdraw-${props.item().submissionId}`}
                 confirmAccessibilityLabel={`submission-withdraw-confirm-${props.item().submissionId}`}
                 onConfirm={() => void withdrawSubmission(props.item().submissionId)}
-                trigger={openConfirm => (
-                  <Button
-                    label={tr("market.submissions.withdraw")}
-                    variant="secondary"
-                    size="xs"
-                    pill={false}
-                    loading={withdrawingSubmissionId() === props.item().submissionId}
-                    disabled={Boolean(withdrawingSubmissionId())}
-                    accessibilityLabel={`submission-withdraw-${props.item().submissionId}`}
-                    onPress={openConfirm}
-                  />
-                )}
               />
             </If>
           </View>

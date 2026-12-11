@@ -1,5 +1,5 @@
 import {
-  computed, signal, View,
+  computed, safeArea, signal, View, windowSize,
   type InputRef, type JSX, type StyleProp, type TextStyle, type ViewProps, type ViewRef, type ViewStyle,
 } from "nsh";
 import { Button as NativeButton, Dialog, Link as NativeLink, Select as NativeSelect, Tab, Tabs,
@@ -536,14 +536,34 @@ export function Modal(props: {
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }) {
+  const gutter = () => sizeToken("overlay.dialog.viewportGutter");
+  const insets = () => safeArea();
   return (
     <If when={props.open}>
       <Dialog role="dialog" accessibilityLabel={props.label} testID={props.testID} animation="none"
         closeOnEscape={props.dismissible !== false} closeOnBackdropPress={props.dismissible !== false} onCancel={props.onClose}
         onOpenChange={event => { if (!event.open) props.onClose(); }}
-        backdropStyle={{ backgroundColor: token("color.overlay.scrim") }}
-        style={[overlayFrameStyle("dialog"), { overflow: "hidden" }, props.style]}>
-        {props.children}
+        backdropTestID={props.testID ? `${props.testID}-backdrop` : undefined}
+        backdropStyle={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, backgroundColor: token("color.overlay.scrim") }}
+        style={{
+          position: "absolute", left: 0, top: 0, right: 0, bottom: 0,
+          paddingTop: gutter() + insets().top,
+          paddingBottom: gutter() + insets().bottom,
+          paddingLeft: gutter() + insets().left,
+          paddingRight: gutter() + insets().right,
+          alignItems: "center", justifyContent: "center", pointerEvents: "box-none",
+        }}>
+        <View style={[
+          overlayFrameStyle("dialog"),
+          {
+            maxWidth: Math.max(0, windowSize().width - gutter() * 2 - insets().left - insets().right),
+            maxHeight: Math.max(0, windowSize().height - gutter() * 2 - insets().top - insets().bottom),
+            minHeight: 0, flexShrink: 1, overflow: "hidden", pointerEvents: "auto",
+          },
+          props.style,
+        ]}>
+          {props.children}
+        </View>
       </Dialog>
     </If>
   );

@@ -529,6 +529,7 @@ function AnchoredMenuList(props: Pick<DropdownMenuProps, "compactItemHeight" | "
                     }
                   >
                     <MenuConfirmItem label={item().id + "-inline-confirm"} compact={Boolean(props.compactItemHeight)}
+                      minHeight={props.compactItemHeight}
                       cancelLabel={props.confirmationLabels.cancel} confirmLabel={item().confirmLabel ?? props.confirmationLabels.confirm}
                       cancelAccessibilityLabel={item().cancelAccessibilityLabel ?? item().id + "-cancel"}
                       confirmAccessibilityLabel={item().confirmAccessibilityLabel ?? item().id + "-confirm"}

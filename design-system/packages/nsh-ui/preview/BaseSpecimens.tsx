@@ -89,8 +89,8 @@ export function baseSpecimens() {
         onConfirm={() => { message.set("Workspace removed"); }} onOpenChange={open.set} confirmText="Remove" cancelText="Cancel" />{text(message())}</>),
     InlineConfirmBar: () => surface(<ui.InlineConfirmBar message="Restore the workspace?" confirmLabel="Restore"
       cancelLabel="Cancel" onConfirm={() => message.set("Restored")} onCancel={() => message.set("Canceled")} />),
-    InlineDeleteConfirm: () => surface(<ui.InlineDeleteConfirm label="Remove workspace" icon="trash" confirmLabel="Remove"
-      cancelLabel="Cancel" onConfirm={() => message.set("Workspace removed")} />),
+    InlineDeleteConfirm: () => surface(<><ui.InlineDeleteConfirm label="Remove workspace" icon="trash" confirmLabel="Remove"
+      cancelLabel="Cancel" onConfirm={() => message.set("Workspace removed")} />{text(message())}</>),
     DropdownMenu: () => surface(<>
       <ui.Button buttonRef={anchor.set} label="Workspace actions" onPress={() => open.set(true)} />
       <ui.DropdownMenu anchor={anchor()} open={open()} onClose={() => open.set(false)}

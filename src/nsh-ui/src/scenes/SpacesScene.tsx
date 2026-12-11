@@ -569,22 +569,15 @@ function InstalledSpaceDetails(props: {
               confirming={confirmingDeleteSpaceId() === app().id}
               disabled={spacesBusy() || spaceSystemAppBusy() === app().id}
               onConfirmingChange={next => (next ? requestDeleteSpace(app().id) : cancelDeleteSpace())}
+              label={tr("spaces.deleteSpace")}
+              icon="trash"
+              variant="danger"
               size="sm"
+              pill={false}
+              buttonStyle={libraryTouchStyle()}
+              accessibilityLabel="space-detail-delete"
               confirmAccessibilityLabel="space-detail-delete-confirm"
               onConfirm={() => void deleteSpaceAndUpdateListing(app().id)}
-              trigger={openConfirm => (
-                <Button
-                  label={tr("spaces.deleteSpace")}
-                  leadingIcon="trash"
-                  variant="danger"
-                  size="sm"
-                  pill={false}
-                  disabled={spacesBusy() || spaceSystemAppBusy() === app().id}
-                  accessibilityLabel="space-detail-delete"
-                  style={libraryTouchStyle()}
-                  onPress={openConfirm}
-                />
-              )}
             />
           </View>
         }
@@ -670,25 +663,18 @@ function SpaceInspectorModal() {
                 if (next && id) requestDeleteSpace(id);
                 else cancelDeleteSpace();
               }}
+              label={tr("spaces.deleteSpace")}
+              icon="trash"
+              variant="danger"
               size="sm"
+              pill={false}
               disabled={spacesBusy() || spaceSystemAppBusy() === selectedSpaceId()}
+              accessibilityLabel="space-inspector-delete"
               confirmAccessibilityLabel="space-inspector-delete-confirm"
               onConfirm={() => {
                 const id = selectedSpaceId();
                 if (id) void deleteSpaceAndUpdateListing(id);
               }}
-              trigger={openConfirm => (
-                <Button
-                  label={tr("spaces.deleteSpace")}
-                  leadingIcon="trash"
-                  variant="danger"
-                  size="sm"
-                  pill={false}
-                  disabled={spacesBusy() || spaceSystemAppBusy() === selectedSpaceId()}
-                  accessibilityLabel="space-inspector-delete"
-                  onPress={openConfirm}
-                />
-              )}
             />
           </If>
 
