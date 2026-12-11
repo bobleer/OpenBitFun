@@ -437,7 +437,7 @@ function SubagentCardItem(props: {
         />
       </View>
 
-      <View style={{ flex: 1, minWidth: 0, gap: space.hair + 1 }}>
+      <View style={{ flex: 1, flexBasis: 0, minWidth: 0, gap: space.hair + 1 }}>
         <View
           style={{
             flexDirection: "row",
@@ -556,6 +556,8 @@ function SubagentCardItem(props: {
         >
           <Text
             style={{
+              flexGrow: 2,
+              flexBasis: 0,
               flexShrink: 1,
               minWidth: 0,
               fontSize: textSize(12),
@@ -571,6 +573,8 @@ function SubagentCardItem(props: {
             {modelText => (
               <Text
                 style={{
+                  flexGrow: 1,
+                  flexBasis: 0,
                   flexShrink: 1,
                   minWidth: 0,
                   fontSize: textSize(12),
@@ -899,29 +903,31 @@ export function SubagentCardGrid(props: {
           >
             <Each of={row().items} key={entry => entry.key}>
               {entry => (
-                <SubagentCardItem
-                  call={() => entry().call}
-                  index={entry().index}
-                  cardId={entry().cardId}
-                  parentSessionKey={props.sessionKey}
-                  deviceId={resolvedDeviceId()}
-                  live={Boolean(props.live)}
-                  selected={() => isCardSelected(entry().cardId, entry().call)}
-                  onActivate={model => {
-                    const current = entry();
-                    const hasInlineSteps = (current.call.subagentItems?.length ?? 0) > 0;
-                    const canOpenChild = model.linkedSessionId || (model.followupAgentId && model.state !== "failed");
-                    if (canOpenChild && !hasInlineSteps && !props.ephemeral) {
-                      openChildSession(current.call, model.linkedSessionId);
-                      return;
-                    }
-                    inspectedId.update(prev => (prev === current.cardId ? null : current.cardId));
-                  }}
-                />
+                <View style={{ flex: 1, flexBasis: 0, minWidth: 0 }}>
+                  <SubagentCardItem
+                    call={() => entry().call}
+                    index={entry().index}
+                    cardId={entry().cardId}
+                    parentSessionKey={props.sessionKey}
+                    deviceId={resolvedDeviceId()}
+                    live={Boolean(props.live)}
+                    selected={() => isCardSelected(entry().cardId, entry().call)}
+                    onActivate={model => {
+                      const current = entry();
+                      const hasInlineSteps = (current.call.subagentItems?.length ?? 0) > 0;
+                      const canOpenChild = model.linkedSessionId || (model.followupAgentId && model.state !== "failed");
+                      if (canOpenChild && !hasInlineSteps && !props.ephemeral) {
+                        openChildSession(current.call, model.linkedSessionId);
+                        return;
+                      }
+                      inspectedId.update(prev => (prev === current.cardId ? null : current.cardId));
+                    }}
+                  />
+                </View>
               )}
             </Each>
             <Each of={row().spacers} key={s => `spacer-${s}`}>
-              {() => <View style={{ flex: 1, minWidth: 0 }} />}
+              {() => <View style={{ flex: 1, flexBasis: 0, minWidth: 0 }} />}
             </Each>
           </View>
         )}

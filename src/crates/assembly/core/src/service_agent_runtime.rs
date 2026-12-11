@@ -5573,7 +5573,7 @@ mod tests {
     #[test]
     fn research_projection_cleans_legacy_history_without_rewriting_records() {
         use openbitfun_services_integrations::remote_connect::TranscriptItemView;
-        let raw = "[[CITATION:cit_001|high|false|https://example.org/paper]]\n[[PHASE:phase-3-debate-r1]]\n";
+        let raw = "来源已登记\n[[CITATION:cit_001|high|false|https://example.org/paper]]\n[[PHASE:phase-3-debate-r1]]\n参考[原文](https://example.org/paper)\n";
         let mut turn = remote_history_test_turn(TurnStatus::Completed, None);
         turn.agent_type = Some("DeepResearch".into());
         turn.model_rounds[0].text_items[1].content = raw.into();
@@ -5589,12 +5589,13 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        assert!(shown.contains("[1](<https://example.org/paper>)"));
+        assert!(shown.contains("参考[原文](https://example.org/paper)"));
+        assert!(!shown.contains("[1](<https://example.org/paper>)"));
         assert!(!shown.contains("[["));
         let mobile = remote_chat_messages_from_turns(&[legacy.clone()], &no_host_image_pixels);
-        assert!(mobile
-            .iter()
-            .any(|message| message.content.contains("[1](<https://example.org/paper>)")));
+        assert!(mobile.iter().any(|message| message
+            .content
+            .contains("参考[原文](https://example.org/paper)")));
         assert_eq!(serde_json::to_value(&legacy).unwrap(), record);
         turn.agent_type = None;
         let view = session_transcript_view_from_turns("session-1", &[turn.clone()], None, false);

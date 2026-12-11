@@ -335,7 +335,9 @@ mod tests {
                     openbitfun_product_domains::research_display::research_display_markdown(&raw)
                 );
                 assert!(!shown.contains("[["));
-                assert!(shown.contains("[1](<https://example.org/paper>)"));
+                assert!(shown.contains("正在登记来源"));
+                assert!(shown.contains("正在核查相互冲突的证据"));
+                assert!(!shown.contains("[1](<https://example.org/paper>)"));
                 assert!(events.iter().all(|envelope| match &envelope.event {
                     AgenticEvent::TextChunk {
                         text, attempt_id, ..

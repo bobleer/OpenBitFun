@@ -1,7 +1,7 @@
 //! Display projection of the built-in research protocol, independent of hosts.
 //!
 //! Model context and persisted records keep the original protocol. Readers get
-//! ordinary Markdown: compact source links and subquestion titles. Phase and
+//! ordinary prose and subquestion titles. Citation registration, phase and
 //! verdict metadata belong to the research record, not the answer body.
 
 const MARKERS: [&str; 4] = ["PHASE:", "SUBQ:", "CITATION:", "VERDICT:"];
@@ -24,7 +24,6 @@ pub struct ResearchTextProjection {
     pending: String,
     passthrough: bool,
     fence: Option<(u8, usize)>,
-    citation_run: bool,
 }
 
 impl ResearchTextProjection {
@@ -39,7 +38,6 @@ impl ResearchTextProjection {
                 if ended {
                     out.push_str(&self.drain_line(false));
                 } else if !self.may_be_special_line() {
-                    self.end_citation_run(&mut out);
                     out.push_str(&std::mem::take(&mut self.pending));
                     self.passthrough = true;
                 }
@@ -55,8 +53,7 @@ impl ResearchTextProjection {
     /// truncated protocol line stays out of the display; its original bytes
     /// remain in the model response and persisted record.
     pub fn flush(&mut self) -> String {
-        let mut out = self.drain_line(true);
-        self.end_citation_run(&mut out);
+        let out = self.drain_line(true);
         self.passthrough = false;
         out
     }
@@ -68,9 +65,7 @@ impl ResearchTextProjection {
         if self.fence.is_some() || !self.pending.trim_end().ends_with("]]") {
             return String::new();
         }
-        let mut out = self.drain_line(false);
-        self.end_citation_run(&mut out);
-        out
+        self.drain_line(false)
     }
 
     fn may_be_special_line(&self) -> bool {
@@ -82,13 +77,6 @@ impl ResearchTextProjection {
             return fence;
         }
         fence || marker_prefix(line)
-    }
-
-    fn end_citation_run(&mut self, out: &mut String) {
-        if self.citation_run {
-            out.push_str("\n\n");
-            self.citation_run = false;
-        }
     }
 
     fn drain_line(&mut self, final_line: bool) -> String {
@@ -111,23 +99,13 @@ impl ResearchTextProjection {
         } else if self.fence.is_none() {
             if let Some(line) = unindented(line) {
                 if let Some(projected) = project_marker(line.trim_end()) {
-                    if let Some(source) = projected.source {
-                        out.push_str(if self.citation_run { " " } else { "\n\n" });
-                        out.push_str(&source);
-                        self.citation_run = true;
-                    } else {
-                        self.end_citation_run(&mut out);
-                        out.push_str(&projected.text);
-                    }
-                    return out;
+                    return projected;
                 }
                 if final_line && line.len() > 2 && marker_prefix(line) && !line.contains("]]") {
-                    self.end_citation_run(&mut out);
                     return out;
                 }
             }
         }
-        self.end_citation_run(&mut out);
         out.push_str(&raw);
         out
     }
@@ -170,19 +148,13 @@ fn fence_header(line: &str) -> Option<(u8, usize, &str)> {
     (count >= 3).then(|| (character, count, &line[count..]))
 }
 
-struct ProjectedMarker {
-    text: String,
-    source: Option<String>,
-}
-
-fn project_marker(line: &str) -> Option<ProjectedMarker> {
+fn project_marker(line: &str) -> Option<String> {
     let (kind, payload) = line
         .strip_prefix("[[")?
         .strip_suffix("]]")?
         .split_once(':')?;
     let parts: Vec<_> = payload.split('|').map(str::trim).collect();
     let mut text = String::new();
-    let mut source = None;
     match kind {
         "PHASE" if PHASES.contains(&payload) => {}
         "CITATION" if parts.len() == 4 => {
@@ -195,13 +167,6 @@ fn project_marker(line: &str) -> Option<ProjectedMarker> {
             {
                 return None;
             }
-            let number = number.trim_start_matches('0');
-            let number = if number.is_empty() { "0" } else { number };
-            let url = parts[3]
-                .replace('<', "%3C")
-                .replace('>', "%3E")
-                .replace('\\', "%5C");
-            source = Some(format!("[{number}](<{url}>)"));
         }
         "SUBQ" if parts.len() >= 3 && parts.iter().all(|part| !part.is_empty()) => {
             let title = parts[1..parts.len() - 1].join("|");
@@ -222,7 +187,7 @@ fn project_marker(line: &str) -> Option<ProjectedMarker> {
         }
         _ => return None,
     }
-    Some(ProjectedMarker { text, source })
+    Some(text)
 }
 
 fn web_url(url: &str) -> bool {
@@ -247,7 +212,7 @@ mod tests {
         "[[CITATION:cit_001|high|false|https://proceedings.mlr.press/v119/guu20a.html]]";
 
     #[test]
-    fn projects_the_reported_citation_batch_without_protocol_fields() {
+    fn hides_the_reported_citation_batch_instead_of_rendering_a_number_index() {
         let mut raw =
             format!("{SOURCE}\n[[CITATION:cit_002|medium|true|https://example.org/paper]]\n");
         for index in 3..=33 {
@@ -257,10 +222,8 @@ mod tests {
         }
         raw.push_str("\n[[PHASE:phase-3-debate-r1]]\n");
         let shown = research_display_markdown(&raw);
-        assert!(shown.contains("[1](<https://proceedings.mlr.press/v119/guu20a.html>) [2](<https://example.org/paper>)"));
-        assert!(!shown.contains("[["));
-        assert!(!shown.contains("high|false"));
-        assert_eq!(shown.matches("](<https://").count(), 33);
+        assert_eq!(shown.trim(), "");
+        assert_eq!(raw.matches("[[CITATION:").count(), 33);
     }
 
     #[test]
@@ -319,12 +282,18 @@ mod tests {
 
     #[test]
     fn flushes_complete_markers_without_a_newline_and_hides_interrupted_ones() {
-        assert!(research_display_markdown(SOURCE).contains("[1](<https://"));
+        assert_eq!(research_display_markdown(SOURCE), "");
         assert_eq!(research_display_markdown("[[CITATION:cit_001|high|"), "");
         assert_eq!(research_display_markdown("[[PHASE:phase-3-"), "");
         assert_eq!(
             research_display_markdown("[[other syntax"),
             "[[other syntax"
         );
+    }
+
+    #[test]
+    fn preserves_prose_and_authored_links_around_hidden_metadata() {
+        let raw = format!("来源已登记\n{SOURCE}\n研究结论见[原文](https://example.org/paper)，引用 [1](https://example.org/source)\n");
+        assert_eq!(research_display_markdown(&raw), "来源已登记\n研究结论见[原文](https://example.org/paper)，引用 [1](https://example.org/source)\n");
     }
 }

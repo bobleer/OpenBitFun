@@ -26,6 +26,39 @@ function withTurns(
   };
 }
 
+test("subagent cards keep equal widths and metadata columns across an incomplete row", async () => {
+  resetSubagentLinkStore();
+  const backend = createBackend();
+  const ids = ["layout-1", "layout-2", "layout-3", "layout-4"];
+  const models = ["gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol", "a-longer-model-display-name"];
+  withTurns(backend, { "session-1": [{
+    turnId: "layout-turn", userMessage: { id: "layout-user", content: "Research in parallel" },
+    modelRounds: [{ toolItems: ids.map((id, index) => ({
+      id, toolName: "AgentSpawn", status: "completed",
+      toolCall: { input: { agent_type: "ResearchSpecialist", model_id: models[index],
+        ...(index < 3 ? { prompt: "Research a paper" } : {}) } },
+      toolResult: { result: { status: "completed" }, success: true },
+    })), textItems: [{ id: "layout-summary", content: "Research complete" }] }],
+  }] });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("label:subagent-card-layout-4");
+  const cards = ids.map(id => app.layout(`label:subagent-card-${id}`)!);
+  // Native pixel snapping can distribute one pixel between equal columns.
+  expect(cards[3].y > cards[0].y).toBe(true);
+  for (const [index, id] of ids.entries()) {
+    expect(Math.abs(cards[index].width - cards[0].width) <= 1).toBe(true);
+    const role = app.layout(`label:subagent-card-${id} >> text:ResearchSpecialist`)!;
+    const model = app.layout(`label:subagent-card-${id} >> text:${models[index]}`)!;
+    const firstRole = app.layout("label:subagent-card-layout-1 >> text:ResearchSpecialist")!;
+    const firstModel = app.layout(`label:subagent-card-layout-1 >> text:${models[0]}`)!;
+    expect(Math.abs(role.width - firstRole.width) <= 1).toBe(true);
+    expect(Math.abs(model.width - firstModel.width) <= 1).toBe(true);
+    expect(role.x + role.width <= model.x).toBe(true);
+  }
+  expect(Math.abs(cards[3].x - cards[0].x) < 1).toBe(true);
+});
+
 test("subagent identity hashing is deterministic across avatars, names, and phase offsets", () => {
   expect(hashSubagentIdentity("child-session-1")).toBe(hashSubagentIdentity("child-session-1"));
   const avatarA = resolveSubagentAvatarId("child-session-1");
