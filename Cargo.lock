@@ -5831,6 +5831,7 @@ dependencies = [
 name = "openbitfun-agent-workflows"
 version = "2.0.0"
 dependencies = [
+ "pulldown-cmark",
  "regex",
 ]
 
