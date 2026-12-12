@@ -5036,6 +5036,7 @@ export const enUSMessages = {
   "computerUse.background": "Background",
   "computerUse.observeOnly": "View only",
   "computerUse.snapshot": "Screenshot",
+  "computerUse.lastFrame": "Last screenshot",
   "computerUse.frameError": "Preview unavailable",
   "computerUse.noFrame": "No screenshot yet. Some steps only read window controls.",
   "computerUse.unavailable": "This device does not support control previews.",

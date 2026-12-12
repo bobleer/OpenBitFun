@@ -5035,6 +5035,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "computerUse.background": "后台操作",
   "computerUse.observeOnly": "仅查看",
   "computerUse.snapshot": "截图",
+  "computerUse.lastFrame": "上次截图",
   "computerUse.frameError": "无法显示预览",
   "computerUse.noFrame": "暂无截图。部分步骤只读取窗口控件。",
   "computerUse.unavailable": "此设备不支持操作预览。",

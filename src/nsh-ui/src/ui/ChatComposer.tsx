@@ -54,14 +54,15 @@ export function ChatComposer(props: {
         rowGap: 0,
         columnGap: space.xs,
       } : {
-        minHeight: 112,
-        paddingTop: space.lg,
-        paddingBottom: space.md,
-        paddingHorizontal: space.lg,
-        rowGap: space.md,
+        // Let the draft set the first row's height, including wrapped text and attachments.
+        paddingTop: space.md,
+        paddingBottom: space.sm,
+        paddingHorizontal: space.md,
+        gridTemplateRows: "auto auto",
+        rowGap: space.sm,
         columnGap: space.sm,
       }}
-      editorStyle={props.compact ? undefined : { minHeight: compactLayout() ? space.xxl : 42 }}
+      editorStyle={props.compact ? undefined : { minHeight: chatComposerMetrics.compactTrackHeight }}
       style={[paintTransition(MOTION_DURATION.fast),
         { borderRadius: radii.xl },
         props.contextBar != null ? { minHeight: chatComposerMetrics.expandedHeight - space.md } : undefined,

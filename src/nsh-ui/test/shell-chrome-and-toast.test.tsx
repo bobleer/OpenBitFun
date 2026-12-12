@@ -369,7 +369,7 @@ test("Windows shares the caption row between navigation, the scene and the syste
   expect(app.layout("id:library-caption-drag-strip")!.y).toBe(0);
 });
 
-test("desktop workbench tabs keep their width and centered content as close buttons and dividers appear", async () => {
+test("desktop workbench tabs keep leading icons aligned as close buttons and dividers appear", async () => {
   const backend = createBackend();
   const app = await open("./fixtures/windowsCaptionApp.tsx", {
     platform: "windows", width: 1440, height: 900, host: { handlers: backend.handlers },
@@ -388,7 +388,7 @@ test("desktop workbench tabs keep their width and centered content as close butt
   const tabFrames = () => [first, second, home, board].map(tab => app.layout(tab));
   const dividerOpacities = () => [second, home, board].map(tab => app.viewStyle(`${tab}-divider`)?.opacity);
   const frames = tabFrames();
-  expect(frames.map(frame => frame?.width)).toEqual(Array(4).fill(frames[0]!.width));
+  expect(app.layout(home)!.width).toBeLessThan(app.layout(second)!.width);
   expect(app.shows(`${first}-divider`)).toBe(false);
   expect(dividerOpacities()).toEqual([1, 1, 0]);
 
@@ -396,9 +396,10 @@ test("desktop workbench tabs keep their width and centered content as close butt
   const homeIcon = app.layout(`${home}-leading`)!;
   const homeLabel = `${home} >> text:Home`;
   const homeTitle = app.layout(homeLabel)!;
-  expect(Math.abs((homeIcon.x + homeTitle.x + homeTitle.width) / 2 - (homeTab.x + homeTab.width / 2)))
-    .toBeLessThanOrEqual(1);
-  expect(homeIcon.x).toBeGreaterThan(homeTab.x + 12);
+  const leadingOffsets = () => [first, second, home, board].map(tab =>
+    app.layout(`${tab}-leading`)!.x - app.layout(tab)!.x);
+  expect(leadingOffsets()).toEqual([12, 12, 12, 12]);
+  expect(app.layout("id:workbench-new-tab")!.height).toBe(homeTab.height);
   expect(homeIcon.x + homeIcon.width).toBeLessThan(homeTitle.x);
   expect(homeTitle.x - (homeIcon.x + homeIcon.width)).toBeLessThanOrEqual(10);
   await app.hover(home);
@@ -421,6 +422,7 @@ test("desktop workbench tabs keep their width and centered content as close butt
   await app.waitFor("Port the terminal.");
   await app.hover("nav-task-board");
   expect(dividerOpacities()).toEqual([0, 0, 1]);
+  expect(leadingOffsets()).toEqual([12, 12, 12, 12]);
   expect(tabFrames().map(frame => frame?.width)).toEqual(frames.map(frame => frame?.width));
 });
 
@@ -766,7 +768,7 @@ test("Windows scene and sidebar follow the active appearance's surface colors", 
     (call.request as { value?: string }).value === "system"));
 });
 
-test("workbench and AuxPane active tabs match the left sidebar chrome background across appearances", async () => {
+test("workbench and AuxPane active tabs share a canvas selection across appearances", async () => {
   const presets = [
     "openbitfun-dark",
     "openbitfun-light",
@@ -806,25 +808,29 @@ test("workbench and AuxPane active tabs match the left sidebar chrome background
 
     const sidebarBg = expected.chromeBg + "ff";
     await app.waitUntil(() => app.viewStyle("id:docked-sidebar")?.backgroundColor === sidebarBg);
-    expect(app.viewStyle(`${second}-surface`)?.backgroundColor).toBe(sidebarBg);
+    const selection = app.viewStyle(`${second}-surface`)?.backgroundColor;
+    expect(selection).toBeTruthy();
+    expect(selection).not.toBe(sidebarBg);
+    expect(selection).not.toBe(expected.canvas + "ff");
+    if (expected.panelHover.startsWith("#")) expect(selection).toBe(expected.panelHover + "ff");
     expect(app.viewStyle(`${first}-surface`)?.backgroundColor ?? null).toBeNull();
-    expect(app.viewStyle("id:aux-tab-selection-capsule")?.backgroundColor).toBe(sidebarBg);
+    expect(app.viewStyle("id:aux-tab-selection-capsule")?.backgroundColor).toBe(selection);
 
     if (id === "openbitfun-monochrome") {
-      // Monochrome pairs a dark chrome pill with a light canvas; active tab text must stay light on the dark pill.
-      expect(app.spanStyle(`${second} >> text:Terminal migration`).color).toBe(expected.chromeText + "ff");
-      expect(app.spanStyle("label:aux-tab-files >> text:Files").color).toBe(expected.chromeText + "ff");
+      // Monochrome has a light canvas and a dark sidebar. Use canvas text on both rows.
+      expect(app.spanStyle(`${second} >> text:Terminal migration`).color).toBe(expected.text + "ff");
+      expect(app.spanStyle("label:aux-tab-files >> text:Files").color).toBe(expected.text + "ff");
     }
 
     await app.press("aux-tab-git");
     await app.waitFor("label:aux-tab-git >> text:Changes");
-    expect(app.viewStyle("id:aux-tab-selection-capsule")?.backgroundColor).toBe(sidebarBg);
+    expect(app.viewStyle("id:aux-tab-selection-capsule")?.backgroundColor).toBe(selection);
     if (id === "openbitfun-monochrome") {
-      expect(app.spanStyle("label:aux-tab-git >> text:Changes").color).toBe(expected.chromeText + "ff");
+      expect(app.spanStyle("label:aux-tab-git >> text:Changes").color).toBe(expected.text + "ff");
     }
 
     await app.press(first);
-    await app.waitUntil(() => app.viewStyle(`${first}-surface`)?.backgroundColor === sidebarBg);
+    await app.waitUntil(() => app.viewStyle(`${first}-surface`)?.backgroundColor === selection);
     expect(app.viewStyle(`${second}-surface`)?.backgroundColor ?? null).toBeNull();
   }
 });

@@ -5563,6 +5563,9 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
           </If>
         </If>
       </View>
+      <If when={!props.isBtw}>
+        <ComputerUseInPane pane={props.pane} />
+      </If>
     </View>
   );
 }
@@ -8697,10 +8700,6 @@ function SessionComposer(props: SessionComposerProps) {
   const leftAgentHovered = signal(false);
   const rightModelHovered = signal(false);
   const rightContextHovered = signal(false);
-  const tabHintHovered = signal(false);
-  effect(() => {
-    if (!props.promptSuggestion?.()) tabHintHovered.set(false);
-  });
   // Single source of truth across Primary, Secondary Split, and BTW panes:
   // touch sizing only follows compact/mobile viewports; inline tool collapsing follows
   // this pane's own measured width so every session pane looks and behaves identically.
@@ -8965,59 +8964,18 @@ function SessionComposer(props: SessionComposerProps) {
                   );
                 }}
               </Each>
-              <If when={props.promptSuggestion?.() ?? ""}>
-                <View
-                  role="button"
-                  focusable={false}
-                  accessibilityLabel="accept-prompt-suggestion"
-                  tooltip={<TooltipBubble shape="pill" text={tr("sessions.promptSuggestionAcceptTooltip")} />}
-                  hitSlop={touchSlop(editorLineHeight())}
-                  onMouseEnter={() => tabHintHovered.set(true)}
-                  onMouseLeave={() => tabHintHovered.set(false)}
-                  onPress={() => {
-                    tabHintHovered.set(false);
-                    acceptPromptSuggestion();
-                  }}
-                  style={{
-                    boxSizing: "border-box",
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    flexShrink: 0,
-                    height: editorLineHeight(),
-                    paddingLeft: space.sm + 1,
-                    paddingRight: space.sm,
-                    gap: 3,
-                    borderRadius: radii.pill,
-                    borderCurve: "continuous",
-                    backgroundColor: tabHintHovered() ? palette().panelHover : palette().surfaceTertiary,
-                    cursor: "pointer",
-                    userSelect: "none",
-                    ...pressTransition(MOTION_DURATION.fast),
-                  }}
-                  activeStyle={tactileActiveStyle(0.95)}
-                  focusVisibleStyle={focusRingStyle()}
-                >
-                  <Text
-                    style={{
-                      color: tabHintHovered() ? palette().text : palette().textSecondary,
-                      fontSize: textSize(11),
-                      lineHeight: textLineHeight(11, 1.15),
-                      fontWeight: "400",
-                      fontFamily: fontMono(),
-                      letterSpacing: 0.2,
-                      numberOfLines: 1,
-                    }}
-                  >
-                    {"Tab"}
-                  </Text>
-                  <View style={{ opacity: tabHintHovered() ? 0.9 : 0.65, flexShrink: 0 }}>
-                    <Icon
-                      name="arrow-right"
-                      size={10}
-                      color={tabHintHovered() ? palette().textSecondary : palette().textMuted}
-                    />
-                  </View>
+              <If when={suggestionActive()}>
+                <View style={{ height: editorLineHeight(), justifyContent: "center", flexShrink: 0 }}>
+                  <IconButton
+                    icon="arrow-right"
+                    shape="circle"
+                    boxSize={COMPOSER_INNER_CONTROL_SIZE}
+                    iconSize={COMPOSER_CONTROL_ICON_SIZE}
+                    focusable={false}
+                    accessibilityLabel="accept-prompt-suggestion"
+                    tooltip={tr("sessions.promptSuggestionAcceptTooltip")}
+                    onPress={acceptPromptSuggestion}
+                  />
                 </View>
               </If>
             </View>
@@ -14970,8 +14928,13 @@ function ComputerUseInPane(props: { pane: 0 | 1 }) {
   });
   const input = computed(() => toolInputRecord(current()?.input));
   const application = computed(() => computerWindowLabel(input(), current()?.result));
+  const padX = secondary ? secondaryColumnPadX : primaryColumnPadX;
+  // Split panes already reserve the inspector. A single transcript extends
+  // underneath it, so keep floating controls in the remaining visible area.
+  const inset = (side: "left" | "right") =>
+    padX() + (!anyRightSplitOpen() && auxPaneSide() === side ? sessionOverlayWidth() : 0);
   return <If when={!!current()}>
-    <ComputerUsePreview session={() => session() ?? ""} device={device} padding={secondary ? secondaryColumnPadX : primaryColumnPadX}
+    <ComputerUsePreview session={() => session() ?? ""} device={device} insets={() => ({ left: inset("left"), right: inset("right") })}
       application={application} action={() => String(input().action ?? "")} />
   </If>;
 }
@@ -15020,7 +14983,6 @@ function SecondarySessionPane(props?: { auxPaneHosted?: boolean }) {
             <QuestionPrompts items={secondaryQuestions} device={secondaryDeviceLabel} padX={secondaryColumnPadX} />
             <ReviewQueue target={() => reviewParentTarget(1)} padding={secondaryColumnPadX} width={contentWidth} />
             <ReviewProgressInPane pane={1} />
-            <ComputerUseInPane pane={1} />
             <SessionReviewRecords target={() => reviewParentTarget(1)} padding={secondaryColumnPadX} width={contentWidth} />
           </>
         </If>
@@ -15855,7 +15817,6 @@ function SessionWorkspace(props: SessionsSceneProps) {
             <SessionReviewNotes />
             <ReviewQueue target={() => reviewParentTarget(0)} padding={primaryColumnPadX} width={contentWidth} />
             <ReviewProgressInPane pane={0} />
-            <ComputerUseInPane pane={0} />
             <SessionReviewRecords target={() => reviewParentTarget(0)} padding={primaryColumnPadX} width={contentWidth} />
             <ReviewLauncherDialog />
           </>
