@@ -17,6 +17,8 @@ import {
 
 export interface WorkspaceRecord {
   id: string;
+  /** Owner of a fleet workspace, including a session in the secondary pane. */
+  deviceId?: string;
   name?: string;
   rootPath: string;
   workspaceKind?: string;

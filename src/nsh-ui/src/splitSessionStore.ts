@@ -219,6 +219,7 @@ export const secondaryWorkspaceRecord = computed<WorkspaceRecord | null>(() => {
     if (row) {
       return {
         id: row.workspaceId,
+        deviceId: dev,
         name: row.name,
         rootPath: row.rootPath,
         workspaceKind: row.kind === "remote_ssh" ? "remote" : row.kind,

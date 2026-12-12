@@ -7,8 +7,8 @@
 // backend without the fleet layer, or the current device context) keeps the
 // `state.ts` / `sshRemoteStore.ts` actions so the open lists update in place;
 // a workspace of another device is reached with an explicit `fleet_call`
-// target and the navigator is read again. File-manager and SSH-connection
-// actions belong to the machine this window runs on and say so elsewhere.
+// target and the navigator is read again. SSH actions keep the workspace's
+// device even when a session on another device is in the foreground.
 
 import { Clipboard, signal, Text, View, type JSX } from "nsh";
 import { revealInExplorer, type WorkspaceRecord } from "../api";
@@ -22,7 +22,7 @@ import { isAssistantWorkspace } from "../shared/workspaceUtils";
 import { localizeHostError, tr } from "../i18n";
 import {
   closeWorkspaceRecord,
-  connectionStatuses,
+  connectionStatusOf,
   disconnectSsh,
   openPortForwardModal,
   openSshConnectionModal,
@@ -210,7 +210,7 @@ async function runAssistantAction(): Promise<void> {
 
 /**
  * The workspace ⋯ menu: start work here, then rename and the path, then the
- * SSH connection (workspaces of this machine's SSH connections), the assistant
+ * workspace's SSH connection, the assistant
  * reset/delete, then batch session management and Close last.
  */
 export function workspaceMenuItems(target: WorkspaceActionTarget): DropdownMenuItem[] {
@@ -283,15 +283,17 @@ export function workspaceMenuItems(target: WorkspaceActionTarget): DropdownMenuI
   }
   const connectionId = record?.connectionId ?? target.connectionId;
   if (connectionId) {
+    const deviceId = fleetActive() ? target.deviceId : "";
     const host = (record?.sshHost ?? target.sshHost ?? "").trim() || undefined;
     const alias =
       remoteWorkspaceAliasOf({
+        deviceId,
         kind: target.kind ?? record?.workspaceKind,
         connectionId,
         connectionName: record?.connectionName ?? target.connectionName,
         sshHost: host,
       }) ?? target.name;
-    const connected = connectionStatuses()[connectionId] === "connected";
+    const connected = connectionStatusOf(connectionId, deviceId) === "connected";
     items.push(
       {
         id: `workspace-port-forward-${key}`,
@@ -299,7 +301,7 @@ export function workspaceMenuItems(target: WorkspaceActionTarget): DropdownMenuI
         icon: "network",
         separator: true,
         accessibilityLabel: `workspace-menu-port-forward-${key}`,
-        onSelect: () => void openPortForwardModal(connectionId, alias),
+        onSelect: () => void openPortForwardModal(connectionId, alias, deviceId),
       },
       {
         id: `workspace-ssh-${key}`,
@@ -307,8 +309,11 @@ export function workspaceMenuItems(target: WorkspaceActionTarget): DropdownMenuI
         icon: "server",
         accessibilityLabel: `workspace-menu-ssh-${key}`,
         onSelect: () => {
-          if (connected) void disconnectSsh(connectionId);
-          else void openSshConnectionModal(connectionId);
+          if (connected) {
+            void disconnectSsh(connectionId, deviceId).catch(error => pushToast(errorText(error), "error"));
+          } else {
+            void openSshConnectionModal(connectionId, { deviceId });
+          }
         },
       },
     );

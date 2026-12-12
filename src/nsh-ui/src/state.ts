@@ -2877,6 +2877,7 @@ export async function startQuickPromptInSession(
 function workspaceRecordOf(row: FleetWorkspace): WorkspaceRecord {
   return {
     id: row.workspaceId,
+    deviceId: row.deviceId,
     name: row.name,
     rootPath: row.rootPath,
     workspaceKind: row.kind === "remote_ssh" ? "remote" : row.kind,

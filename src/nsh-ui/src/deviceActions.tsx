@@ -66,11 +66,6 @@ async function newTerminalOn(node: DeviceTreeNode): Promise<void> {
   navigateScene("terminal");
 }
 
-async function sshConnectionsOf(node: DeviceTreeNode): Promise<void> {
-  await onDevice(node);
-  await openSshConnectionModal();
-}
-
 function settingsOf(node: DeviceTreeNode): void {
   void onDevice(node).then(() => navigateScene("settings"));
 }
@@ -136,7 +131,7 @@ export function deviceMenuItems(node: DeviceTreeNode): DropdownMenuItem[] {
       icon: "server",
       accessibilityLabel: `device-ssh-${id}`,
       disabled: unreachable,
-      onSelect: () => void sshConnectionsOf(node),
+      onSelect: () => void openSshConnectionModal(undefined, { deviceId: node.deviceId }),
     },
   );
   if (!controllerPort() && !compactLayout()) {

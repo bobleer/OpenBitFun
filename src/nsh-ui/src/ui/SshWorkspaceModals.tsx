@@ -28,6 +28,7 @@ import { localizeHostError, tr } from "../i18n";
 import {
   addLocalFolderToNewWorkspace,
   authPromptDescription,
+  authPromptDevice,
   authPromptError,
   authPromptKeyPath,
   authPromptLockUsername,
@@ -73,7 +74,7 @@ import {
   confirmNewWorkspace,
   confirmRemoteDelete,
   confirmRemoteWorkspaceRebind,
-  connectionStatuses,
+  connectionStatusOf,
   connectionTestReport,
   createAssistantFromNewWorkspace,
   createRemoteDirectory,
@@ -154,6 +155,7 @@ import {
   sshConnectingId,
   sshConnectionModalOpen,
   sshConnectionView,
+  sshDeviceId,
   sshContainerHost,
   sshEditingProfile,
   sshEditOnly,
@@ -327,10 +329,10 @@ function FieldSection(props: {
 
 const NEW_CONNECTION_OPTION = "__new_connection__";
 
-function newWorkspaceSubtitle(): string | undefined {
+function deviceSubtitle(deviceId: string): string | undefined {
   if (fleetActive()) {
-    const dev = fleetDeviceById(deviceContext());
-    if (dev && !dev.isClientDevice && dev.name) {
+    const dev = fleetDeviceById(deviceId);
+    if (dev?.name && (!dev.isClientDevice || deviceId !== deviceContext())) {
       return tr("ssh.deviceWorkspaceSubtitle", { device: dev.name });
     }
   }
@@ -602,7 +604,7 @@ function NewWorkspaceModal() {
     <ModalDialog
       open={newWorkspaceModalOpen()}
       title={tr("ssh.newWorkspaceTitle")}
-      subtitle={newWorkspaceSubtitle()}
+      subtitle={deviceSubtitle(deviceContext())}
       size="md"
       accessibilityLabel="new-workspace-modal"
       closeOnBackdropPress={!newWorkspaceBusy()}
@@ -948,7 +950,7 @@ function formatSshConfigEntryDetail(entry: SSHConfigEntry): string {
 function SshConnectionModal() {
   effect(() => {
     if (sshConnectionModalOpen()) {
-      void loadAccountRecords();
+      void loadAccountRecords(sshDeviceId());
     } else connectionDockerScan.reset();
   });
 
@@ -1075,6 +1077,7 @@ function SshConnectionModal() {
     <ModalDialog
       open={sshConnectionModalOpen()}
       title={modalTitle()}
+      subtitle={deviceSubtitle(sshDeviceId())}
       leading={
         showNewForm() && !sshEditOnly() && !sshFixedSource() && savedConnectionsForTarget().length > 0 ? (
           <IconButton
@@ -1216,7 +1219,7 @@ function SshConnectionModal() {
             <Each of={filteredSavedConnections()} key={conn => conn.id}>
               {(conn, idx) => {
                 const hovered = signal(false);
-                const status = () => connectionStatuses()[conn().id];
+                const status = () => connectionStatusOf(conn().id);
                 const isConnected = () => status() === "connected";
                 const isRowConnecting = () => sshConnectingId() === conn().id;
                 const subtitle = () =>
@@ -1327,7 +1330,7 @@ function SshConnectionModal() {
                             ? `${formatSavedConnectionSubtitle(conn())} · ${stateWord("failed")}`
                             : subtitle()}
                         </Text>
-                        <If when={sshSecretNote(conn().id)}>
+                        <If when={sshSecretNote(conn().id, sshDeviceId())}>
                           {note => (
                             <Text
                               style={textStyle("caption", { color: palette().textMuted })}
@@ -2176,6 +2179,7 @@ function SshAuthPromptModal() {
     <ModalDialog
       open={authPromptOpen()}
       title={tr("ssh.authModalTitle")}
+      subtitle={deviceSubtitle(authPromptDevice())}
       size="sm"
       accessibilityLabel="ssh-auth-prompt-modal"
       closeOnBackdropPress={!sshConnecting()}
