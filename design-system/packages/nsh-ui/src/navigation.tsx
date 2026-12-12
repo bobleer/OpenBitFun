@@ -185,7 +185,15 @@ export function DocumentTabTrigger(props: Pick<ViewProps, "onPress" | "onLongPre
   </View>;
 }
 
-/** Workbench tabs keep their leading icon and label centered together while reserving symmetric clearance for the close button. */
+// Row tabs share the canvas toolbar's neutral fill. Reserve the stronger
+// of the two fills for the selection so it remains distinct during hover.
+function tabFill(row: boolean, active: boolean, appearance: UiAppearance = useAppearance()) {
+  if (row) return token(active ? "color.action.neutral.surfaceHover" : "color.surface.subtle", appearance);
+  return token(active ? "color.surface.chrome" : "color.action.neutral.surface", appearance);
+}
+
+/** Rows align titles to a common leading edge. Pills center their contents.
+ * Both reserve the close target even before hover so titles never move. */
 export function DocumentTabs(props: {
   label: string;
   items: readonly DocumentTab[];
@@ -205,8 +213,14 @@ export function DocumentTabs(props: {
   const inset = () => sizeToken("control.tabGroup.itemPaddingInlineSm");
   const actionSize = () => sizeToken("control.tabGroup.itemActionSize");
   const actionInset = () => sizeToken("control.tabGroup.itemActionInset");
-  const contentInset = () => Math.max(inset(), actionSize() + actionInset());
-  const tabRadius = () => sizeToken(props.shape === "row" ? "radius.md" : "radius.pill");
+  const row = () => props.shape === "row";
+  // Short row titles shrink to fit. Once the strip compresses below four
+  // control heights all tabs have the same width for scroll positioning.
+  const tabSizing = () => row()
+    ? { minWidth: Math.min(size() * 4, resolvedTabWidth()), maxWidth: resolvedTabWidth() }
+    : { width: resolvedTabWidth() };
+  const closeInset = () => Math.max(inset(), actionSize() + actionInset() + (row() ? space(1) : 0));
+  const tabRadius = () => sizeToken(row() ? "radius.md" : "radius.pill");
   const activeAppearance = () => props.activeAppearance ?? useAppearance();
   const hoveredId = signal<string | null>(null);
   const highlighted = (id: string) => props.activeId === id || hoveredId() === id;
@@ -248,21 +262,22 @@ export function DocumentTabs(props: {
           } : undefined}
           style={{
             position: "relative", flexDirection: "row", alignItems: "center",
-            width: resolvedTabWidth(), height: size(),
+            ...tabSizing(), height: size(),
             borderRadius: tabRadius(), borderCurve: "continuous",
-            backgroundColor: active() && !capsuleReady() ? token("color.surface.chrome", activeAppearance()) : "transparent",
+            backgroundColor: active() && !capsuleReady() ? tabFill(row(), true, activeAppearance()) : "transparent",
             flexShrink: 0,
           }}
-          hoverStyle={active() ? undefined : { backgroundColor: token("color.action.neutral.surface") }}>
+          hoverStyle={active() ? undefined : { backgroundColor: tabFill(row(), false) }}>
           <Tab selected={active()} testID={id} accessibilityLabel={item().label}
             tooltip={item().label} onPress={() => props.onSelect(id)} focusVisibleStyle={focusPaint()}
-            style={{ position: "relative", flex: 1, minWidth: 0, height: "100%", flexDirection: "row",
+            style={{ position: "relative", flexGrow: 1, flexShrink: 1, minWidth: 0, height: "100%", flexDirection: "row",
               borderRadius: tabRadius(), cursor: "pointer" }}>
             <View
               onLongPress={props.onContextMenu ? event => props.onContextMenu?.(id, event?.pagePosition ?? { x: 0, y: 0 }) : undefined}
-              style={{ flex: 1, minWidth: 0, height: "100%",
-                paddingHorizontal: contentInset(),
-                flexDirection: "row", alignItems: "center", justifyContent: "center", gap: sizeToken("control.tabGroup.itemGap") }}>
+              style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, height: "100%",
+                paddingLeft: row() ? inset() : closeInset(), paddingRight: closeInset(),
+                flexDirection: "row", alignItems: "center", justifyContent: row() ? "flex-start" : "center",
+                gap: sizeToken("control.tabGroup.itemGap") }}>
               <If when={item().leading != null}>
                 <View testID={`${id}-leading`} style={{ flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
                   {item().leading}
@@ -371,9 +386,9 @@ export function PillTabs(props: {
           backgroundColor: active()
             ? capsuleReady()
               ? "transparent"
-              : token("color.surface.chrome", activeAppearance())
+              : tabFill(row(), true, activeAppearance())
             : hovered()
-              ? token("color.action.neutral.surface")
+              ? tabFill(row(), false)
               : "transparent",
           cursor: "pointer", userSelect: "none",
           transitionProperty: "background-color, transform",

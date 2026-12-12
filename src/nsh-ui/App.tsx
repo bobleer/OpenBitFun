@@ -2323,7 +2323,6 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         size="sm"
         compactInactive={useCompactTabPills()}
         activeId={auxPaneTab()}
-        activeAppearance={componentChromeAppearance()}
         onSelect={id => auxPaneTab.set(id as AuxPaneTab)}
         selectionIndicator={{
           ready: () => Boolean(auxTabFrames()[auxPaneTab()]),
@@ -2331,7 +2330,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
           view: <SelectionCapsule testID="aux-tab-selection-capsule" value={() => auxPaneTab()} frames={auxTabFrames} style={() => ({
             borderRadius: radii.md,
             borderCurve: "continuous",
-            backgroundColor: palette().chromeBg,
+            backgroundColor: palette().panelHover,
           })} />,
         }}
         style={{ height: "100%" }}
@@ -2344,7 +2343,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
             <Icon
               name={tab.icon}
               size={13}
-              color={active ? palette().chromeText : hovered ? palette().textSecondary : palette().textMuted}
+              color={active ? palette().text : hovered ? palette().textSecondary : palette().textMuted}
             />
           ),
         }))}

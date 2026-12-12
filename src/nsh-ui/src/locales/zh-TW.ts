@@ -5040,6 +5040,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "computerUse.background": "背景操作",
   "computerUse.observeOnly": "僅檢視",
   "computerUse.snapshot": "螢幕截圖",
+  "computerUse.lastFrame": "上次截圖",
   "computerUse.frameError": "無法顯示預覽",
   "computerUse.noFrame": "暫無截圖。部分步驟只讀取視窗控制項。",
   "computerUse.unavailable": "此裝置不支援操作預覽。",
