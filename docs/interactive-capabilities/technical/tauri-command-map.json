@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "437f2f8f5dfaa71d5159d4a2add6514cc9929b0b36edcb405b69b29017d87553",
+  "catalogDigest": "a654cbdcf3973fd81f80de6068b42493d0a9ffb600fb7f48e52285cff9882c42",
   "commandCount": 736,
   "coverage": {
     "commandCount": 736,
@@ -4695,7 +4695,7 @@
       "visibility": "documented",
       "rustPath": "api::token_usage_api::get_token_usage_activity",
       "sourceFile": "src/apps/desktop/src/api/token_usage_api.rs",
-      "signature": "fn get_token_usage_activity( request: TokenUsageActivityRequest, state: State<'_, AppState>, ) -> Result<TokenUsageActivity, String>",
+      "signature": "fn get_token_usage_activity( request: UsageActivityReportRequest, state: State<'_, AppState>, ) -> Result<UsageActivityReport, String>",
       "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {

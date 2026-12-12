@@ -11048,7 +11048,7 @@ function AgentRow(props: {
         if (rowDisabled()) return;
         if (needsSetup()) {
           closePickers();
-          openDeviceSettings("mcp", props.settingsDeviceId(), "acp");
+          openDeviceSettings("external-agents", props.settingsDeviceId());
           return;
         }
         if (props.onHandoff) props.onHandoff(props.choice);
@@ -11226,7 +11226,7 @@ function AgentSubmenuContent(props: {
           accessibilityLabel="agent-picker-manage-acp"
           onPress={() => {
             closePickers();
-            openDeviceSettings("mcp", props.settingsDeviceId(), "acp");
+            openDeviceSettings("external-agents", props.settingsDeviceId());
           }}
           style={popoverPillRowStyle()}
           hoverStyle={popoverRowHoverStyle()}

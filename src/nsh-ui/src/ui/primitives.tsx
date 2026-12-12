@@ -469,6 +469,7 @@ export function ActionButton(props: ActionButtonProps) {
 
 export interface SegmentedTabOption<T extends string> {
   value: T;
+  testID?: string;
   label: string;
   badge?: string | number;
   icon?: IconName;
