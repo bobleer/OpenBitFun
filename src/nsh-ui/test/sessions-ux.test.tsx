@@ -3439,7 +3439,7 @@ test("per-turn snapshot file changes start collapsed, expand on click, and open 
     operationId: "op-1",
   });
 
-  // Compact layout keeps the same balanced review bar/button proportions, column alignment, and tight footer spacing (touch area via hitSlop).
+  // The review bar stays compact. Its footer actions have independent touch targets.
   const compactApp = await open("../App.tsx", {
     width: 640,
     height: 820,
@@ -3457,9 +3457,13 @@ test("per-turn snapshot file changes start collapsed, expand on click, and open 
   expect(compactReviewBtn.height).toBeLessThanOrEqual(26);
   const compactCopy = compactApp.layout("copy-answer-turn-2")!;
   const compactFork = compactApp.layout("fork-turn-turn-2")!;
-  expect(compactCopy.width).toBe(28);
-  expect(compactCopy.height).toBe(28);
-  expect(compactFork.x - (compactCopy.x + compactCopy.width)).toBeLessThanOrEqual(2);
+  for (const action of [compactCopy, compactFork]) {
+    expect(action.width).toBe(44);
+    expect(action.height).toBe(44);
+  }
+  const actionGap = compactFork.x - (compactCopy.x + compactCopy.width);
+  expect(actionGap).toBeGreaterThanOrEqual(0);
+  expect(actionGap).toBeLessThanOrEqual(2);
 });
 
 test("welcome page hides the composer and session actions until a session opens", async () => {

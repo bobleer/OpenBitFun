@@ -26,8 +26,11 @@ async fn current_context_estimate_supports_fresh_reused_and_forked_subagents() {
         "Child workspace instruction",
     )
     .unwrap();
+    // This fixture inspects native JSON definitions. PTC presents an SDK guide instead.
+    let mut ai = context_estimate_ai_config();
+    ai.tool_presentation_mode = crate::agentic::core::ToolPresentationMode::Native;
     TEST_MODEL_RESOLUTION_AI_CONFIG
-        .scope(context_estimate_ai_config(), async {
+        .scope(ai, async {
             let (coordinator, manager) = test_persistent_coordinator();
             let persistence = manager.persistence_manager();
             let parent = manager

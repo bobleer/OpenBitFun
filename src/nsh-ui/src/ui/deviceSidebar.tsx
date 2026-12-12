@@ -207,6 +207,7 @@ function TreeRow(props: {
         label={props.accessibilityLabel}
         testID={props.testID}
         height={compactLayout() ? layout.touchTarget : undefined}
+        surfaceHeight={compactLayout() ? layout.phoneFieldHeight : undefined}
         indent={props.indent}
         selected={props.active}
         expanded={props.expanded}

@@ -692,6 +692,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "skills.subtitle": "智能体按需加载的说明和工具。",
   "skills.loading": "正在加载已安装技能…",
   "skills.refreshTooltip": "刷新技能列表",
+  "skills.groups.titleShort": "分组",
   "skills.groups.title": "技能分组",
   "skills.groups.subtitle": "创建和整理可复用的技能分组。",
   "skills.groups.create": "新建分组",
@@ -2639,6 +2640,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "files.selectAll": "全选",
   "files.cutSelection": "剪切",
   "files.snippetDifferentWorkspace": "打开此工作区的会话后，即可添加选中的代码。",
+  "pullRequests.shortTitle": "拉取请求",
   "pullRequests.title": "拉取请求",
   "pullRequests.auth.manage": "管理认证",
   "pullRequests.auth.github": "GitHub CLI 认证",
@@ -3291,6 +3293,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "settings.polish.decisionKey": "决策模型密钥",
   // end work polish (round 5) — settings
   // Studio polish (round 5) — agents/skills
+  "agents.tabPrimaryShort": "主智能体",
   "agents.tabPrimary": "主智能体",
   "agents.sourceFilter": "按来源筛选",
   "agents.sectionPrimary": "主智能体",
@@ -3888,6 +3891,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   // miniapp market (wave 5)
   "market.viewLibrary": "资源库",
   "market.viewMarket": "市场",
+  "market.mySubmissionsShort": "我的提交",
   "market.viewSubmissions": "我的提交",
   "market.fromMarket": "市场版本 {{release}}",
   "market.catalogTitle": "目录",
@@ -4460,6 +4464,10 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "session.moreLines": "再显示 {{count}} 行",
   "session.showMore": "显示更多",
   "session.showLess": "收起",
+  "tools.shortChanges": "更改",
+  "tools.shortTerminal": "终端",
+  "tools.shortBrowser": "浏览器",
+  "tools.shortWhiteboard": "白板",
   "tools.files": "文件",
   "tools.changes": "更改",
   "tools.terminal": "终端",

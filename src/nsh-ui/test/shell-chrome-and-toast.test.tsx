@@ -799,6 +799,11 @@ test("workbench and AuxPane active tabs match the left sidebar chrome background
     await app.waitFor("id:aux-pane-header");
     await app.waitFor("id:aux-tab-selection-capsule");
 
+    const documentTab = app.layout(`${second}-surface`)!;
+    const toolTab = app.layout("label:aux-tab-files")!;
+    expect(toolTab.height).toBe(documentTab.height);
+    expect(Math.abs(toolTab.y - documentTab.y)).toBeLessThanOrEqual(1);
+
     const sidebarBg = expected.chromeBg + "ff";
     await app.waitUntil(() => app.viewStyle("id:docked-sidebar")?.backgroundColor === sidebarBg);
     expect(app.viewStyle(`${second}-surface`)?.backgroundColor).toBe(sidebarBg);

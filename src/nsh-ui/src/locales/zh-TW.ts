@@ -692,6 +692,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "skills.subtitle": "智能體依需要載入的說明和工具。",
   "skills.loading": "正在載入已安裝技能…",
   "skills.refreshTooltip": "重新整理技能清單",
+  "skills.groups.titleShort": "分組",
   "skills.groups.title": "技能分組",
   "skills.groups.subtitle": "建立和整理可重複使用的技能分組。",
   "skills.groups.create": "新增分組",
@@ -2639,6 +2640,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "files.selectAll": "全選",
   "files.cutSelection": "剪下",
   "files.snippetDifferentWorkspace": "開啟此工作區的會話後，即可加入選取的程式碼。",
+  "pullRequests.shortTitle": "提取要求",
   "pullRequests.title": "提取要求",
   "pullRequests.auth.manage": "管理驗證",
   "pullRequests.auth.github": "GitHub CLI 驗證",
@@ -3291,6 +3293,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "settings.polish.decisionKey": "決策模型金鑰",
   // end work polish (round 5) — settings
   // Studio polish (round 5) — agents/skills
+  "agents.tabPrimaryShort": "主智能體",
   "agents.tabPrimary": "主智能體",
   "agents.sourceFilter": "依來源篩選",
   "agents.sectionPrimary": "主智能體",
@@ -3888,6 +3891,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   // miniapp market (wave 5)
   "market.viewLibrary": "資源庫",
   "market.viewMarket": "市集",
+  "market.mySubmissionsShort": "我的提交",
   "market.viewSubmissions": "我的提交",
   "market.fromMarket": "市集版本 {{release}}",
   "market.catalogTitle": "目錄",
@@ -4460,6 +4464,10 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "session.moreLines": "再顯示 {{count}} 行",
   "session.showMore": "顯示更多",
   "session.showLess": "收起",
+  "tools.shortChanges": "變更",
+  "tools.shortTerminal": "終端機",
+  "tools.shortBrowser": "瀏覽器",
+  "tools.shortWhiteboard": "白板",
   "tools.files": "檔案",
   "tools.changes": "變更",
   "tools.terminal": "終端機",

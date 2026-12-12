@@ -1777,14 +1777,12 @@ function RowValue(props: { text: string }) {
   );
 }
 
-/** The inset grouped list surface: radius 12, panelRaised, one hairline, no shadow. */
+/** Phone settings use the same quiet groups as the resource pages. */
 function insetGroupStyle(padding = 0) {
   return {
     borderRadius: radii.lg,
     borderCurve: "continuous" as const,
-    borderWidth: 1,
-    borderColor: palette().borderSubtle,
-    backgroundColor: palette().panelRaised,
+    backgroundColor: palette().surfaceSubtle,
     padding,
     overflow: "hidden" as const,
     minWidth: 0,
@@ -9881,9 +9879,12 @@ function SettingsNavigationPanel(props: { compact?: boolean; docked?: boolean })
   });
 
   return (
-    <View style={{ flex: 1, minHeight: 0, minWidth: 0, gap: props.docked ? space.sm : metrics.gap, paddingTop: props.docked ? space.xs : inset() }}>
+    <View style={{ flex: 1, minHeight: 0, minWidth: 0, gap: props.docked || props.compact ? space.sm : metrics.gap,
+      paddingTop: props.compact ? 0 : props.docked ? space.xs : inset() }}>
       <View style={{ flexShrink: 0, paddingHorizontal: inset() }}>
         <SearchField value={settingsSearchQuery()} onChange={edit} onSubmit={submit} onClear={clear}
+          surface={props.compact ? "filter" : undefined}
+          pill={props.compact ? false : undefined}
           inputRef={node => { input = node; }}
           onFocus={() => focused.set(true)}
           onBlur={() => {
@@ -9892,20 +9893,19 @@ function SettingsNavigationPanel(props: { compact?: boolean; docked?: boolean })
           }}
           onCompositionChange={value => composing.set(value)}
           accessibilityExpanded={searchMode()} accessibilityActiveDescendant={activeNode()}
-          placeholder={tr("settings.search.placeholder")} size={props.compact ? "lg" : "sm"}
-          style={props.compact ? { height: layout.touchTarget, minHeight: layout.touchTarget } : undefined}
+          placeholder={tr("settings.search.placeholder")} size="sm"
           accessibilityLabel={props.compact ? "settings-compact-search" : "settings-search"} />
       </View>
       <Scroll smoothWheel ref={node => { viewport = node; }} testID="settings-navigation-scroll"
         style={{ flex: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled"
         contentStyle={{ paddingHorizontal: inset(), paddingBottom: space.xl }}>
         <If when={searchMode()} else={
-          <View style={{ gap: props.compact ? layout.sectionGap : space.md }}>
+          <View style={{ gap: props.compact ? space.lg : space.md }}>
             <Each of={SETTINGS_PAGE_GROUPS} key={group => group.id}>
               {group => {
                 const heading = () => tr(group().labelKey);
                 const extra = () => group().id === "device" ? <DeviceScopeChip /> : undefined;
-                return <View>
+                return <View testID={"settings-page-group-" + group().id}>
                   <If when={props.compact} else={<SettingsNavGroupLabel label={heading()} extra={extra()} docked={props.docked} />}>
                     <SectionHeader title={heading()} extra={extra()} />
                   </If>

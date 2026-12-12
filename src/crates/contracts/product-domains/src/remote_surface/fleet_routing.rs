@@ -649,6 +649,7 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     target("quick_commit_message"),
     local("quit_app"),
     target("read_background_command_output"),
+    local("read_bundled_renderer_asset"),
     owner("read_file_content",                                         Workspace, "request.workspaceId"),
     target("read_mcp_resource"),
     owner("record_voice_exchange",                                     Session,   "request.sessionId"),
