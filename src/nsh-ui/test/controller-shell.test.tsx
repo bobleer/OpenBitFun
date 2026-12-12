@@ -119,7 +119,10 @@ interface HostOptions {
 }
 
 /** The gateway API, the page realm's channel and loader, and device backends behind it. */
-function controllerHost(options: HostOptions = {}, backend = createDeviceBackend()) {
+function controllerHost(options: HostOptions = {}) {
+  // Keep unrelated transcript reads off the simulated socket during sign-in,
+  // handoff and reconnect. The device still serves its workspace navigator.
+  const backend = createDeviceBackend({ sessions: [] });
   const requests: Array<{ method: string; url: string; body: unknown }> = [];
   const sessionChecks: number[] = [];
   const opened: Array<Record<string, unknown>> = [];
@@ -401,8 +404,7 @@ test("GitHub authorization URL validation rejects truncated redirect_uri and TUI
 });
 
 test("sign in with the email code; the device opens by itself and runs in place over the end-to-end channel", async () => {
-  // Exercise the device's workspace read without hydrating an unrelated transcript at sign-in.
-  const host = controllerHost({}, createDeviceBackend({ sessions: [] }));
+  const host = controllerHost();
   const app = await start(host);
 
   await app.waitFor("label:controller-email");
@@ -574,11 +576,10 @@ test("a device's own UI page: the handoff names the device and it runs in place"
     controller: { ...PARAMS.controller, uiBundleId: DEVICE_BUNDLE, bundlePage: true },
   });
   // No sign-in and no pick: straight to the handed-over device, not the newer one.
-  await until(app, "label:controller-studio");
+  await until(app, "label:controller-studio >> label:nav-library");
   expect(host.opened.map(entry => entry.target)).toEqual(["desk-1"]);
   expect(host.launched).toEqual([]);
   // A restored session is signed in on the account row too.
-  await until(app, "label:nav-library");
   await until(app, "label:account-row >> text:me@example.com");
   // No device bar to leave from (visual spec §4.13).
   await until(app, "label:controller-switch-device", "gone");
@@ -688,7 +689,6 @@ test("fleet entry falls back to ui_bundle_manifest when fleet_ui_bundle is unsup
 test("reconnecting to a restarted device with a newer UI shows a Reload notice and launches on click", async () => {
   const UPDATED_MANIFEST = { ...MANIFEST, version: "2.0.1" };
   let activeManifest = MANIFEST;
-  // Keep transcript hydration off the socket while the test restarts the device.
   const host = controllerHost({
     signedIn: true,
     manifest: {
@@ -699,7 +699,7 @@ test("reconnecting to a restarted device with a newer UI shows a Reload notice a
       },
     },
     bundleId: data => ((data.manifest as { version?: string })?.version === "2.0.1" ? DEVICE_BUNDLE : OWN_BUNDLE),
-  }, createDeviceBackend({ sessions: [] }));
+  });
   const app = await start(host);
   await until(app, "label:controller-studio >> label:nav-library");
   await app.waitFor("label:web-ui-update-notice", { state: "gone" });
