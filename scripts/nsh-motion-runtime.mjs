@@ -1,7 +1,7 @@
 // NSH 0.9.0 consults the OS again below TSX (including style and layout
 // transitions). Apply the product policy at its platform input. Stage immutable
 // copies per patch digest so Cargo, other apps and concurrent builds stay isolated.
-// When upgrading NSH, update `patches/nsh-<version>/` and the platform crate
+// When upgrading NSH, update `patches/nsh-<version>/` and the crate
 // `checksum` table below per `docs/architecture/nsh-frontend.md#upgrading-nsh`.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -19,6 +19,7 @@ const version = NSH_VERSION.slice(1);
 const patches = path.join(root, 'patches', `nsh-${version}`);
 const cache = path.join(root, 'target', 'nsh-runtime', version);
 const checksum = {
+  base: '4f3ae811d476a63b86f9f72e9faeb79fb5142905aa56fc1a1226dc3cacb9225f',
   macos: 'c227159a9ceec5acacb2e15b47e7dd87a8aa16650d73587be4f987dbaa2c8203',
   windows: 'cc4854f4c7d23fa6d0633adafcb60abbeeb3c626470ae142f008a3dc2018c999',
   linux: '7bb86716ab993e9cfe562cfe9b3fcf135b80d16f7a0d7db8304ed9dda071d9b6',
@@ -87,6 +88,11 @@ function crateSource(crate, digest, sourcePatches, env) {
 
 export function platformSource(platform, env = process.env) {
   return crateSource(`nsh-platform-${platform}`, checksum[platform], [path.join(patches, platform + '.patch')], env);
+}
+
+// Only the desktop runner needs scheme-scoped TextView menu items.
+export function baseSource(env = process.env) {
+  return crateSource('nsh-base', checksum.base, [path.join(patches, 'base.patch')], env);
 }
 
 function pinnedNsh(env) {

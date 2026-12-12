@@ -13,10 +13,11 @@
 
 import { McpAppLauncher } from "./sessionExtras"; // wave22-p5
 import { batch, cleanup, computed, effect, Image, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
-import type { JSX, Signal, ViewRef, ViewStyle } from "nsh";
+import type { ContextMenuEvent, JSX, Signal, ViewRef, ViewStyle } from "nsh";
 import { DiffView } from "nsh/base";
 import { codeReviewReport } from "../codeReviewReport";
-import { isRemoteWorkspace, resolveWorkspaceFilePath } from "../shared/workspaceUtils";
+import { isRemoteWorkspace } from "../shared/workspaceUtils";
+import { sessionFileTarget, showSessionFileMenu, type SessionLinkContext } from "./sessionFileLinks";
 import { fleetActive } from "../bridge";
 import { fleetDeviceById } from "../fleetStore";
 import { detailedToolCall, loadToolDetail, toolDetailState } from "../toolDetailStore";
@@ -55,7 +56,6 @@ import {
   extractVisualizeDirectives,
   hasVisualizeDirective,
   inferCodeLanguage,
-  resolveOpenBitFunFileUri,
   stripVisualizeDirectives,
 } from "./markdown";
 import {
@@ -919,11 +919,22 @@ function pathOfListRow(row: string): string {
   return colon > 0 ? trimmed.slice(0, colon) : trimmed;
 }
 
-type OpenToolFile = (path: string, base?: string) => void;
+type OpenToolFile = (path: string, base?: string, menu?: ContextMenuEvent) => void;
 
 function ListBody(props: { call: ToolCallView; cardId: string; openFile?: OpenToolFile }) {
   const rows = computed(() => listRowsOf(props.call));
   const visible = computed(() => rows().slice(0, 60));
+  function selectRow(row: string, menu?: ContextMenuEvent) {
+    // Glob returns names relative to its search directory. Grep displays workspace-relative names.
+    if (toolKindOf(props.call) === "glob") {
+      const result = resultRecord(props.call.result);
+      const path = Array.isArray(result?.matches) ? row : pathOfListRow(row);
+      const base = result && firstStringOf(result, ["matches_relative_to"]);
+      props.openFile?.(path, base || toolFilePath(props.call) || undefined, menu);
+    } else {
+      props.openFile?.(pathOfListRow(row), undefined, menu);
+    }
+  }
   return (
     <View style={{ gap: space.xs }}>
       <SectionLabel label={tr("chat.tool.matches", { count: rows().length })}>
@@ -935,17 +946,8 @@ function ListBody(props: { call: ToolCallView; cardId: string; openFile?: OpenTo
             {row => (
               <View
                 role={props.openFile ? "button" : undefined}
-                onPress={() => {
-                  // Glob returns names relative to its search directory. Grep displays workspace-relative names.
-                  if (toolKindOf(props.call) === "glob") {
-                    const result = resultRecord(props.call.result);
-                    const path = Array.isArray(result?.matches) ? row() : pathOfListRow(row());
-                    const base = result && firstStringOf(result, ["matches_relative_to"]);
-                    props.openFile?.(path, base || toolFilePath(props.call) || undefined);
-                  } else {
-                    props.openFile?.(pathOfListRow(row()));
-                  }
-                }}
+                onPress={() => selectRow(row())}
+                onContextMenu={props.openFile ? event => selectRow(row(), event) : undefined}
                 style={{
                   minHeight: props.openFile && compactLayout() ? layout.touchTarget : undefined,
                   justifyContent: "center",
@@ -1636,7 +1638,7 @@ function toolFilePath(call: ToolCallView): string | null {
 export function ToolCard(props: {
   call: ToolCallView; cardId: string; status?: ToolRunState; reviewTarget?: ReviewTarget | null; live?: boolean;
   onOpenSubagent?: () => void;
-  activateFileWorkspace?: () => boolean;
+  fileContext?: () => SessionLinkContext | null;
   sessionId?: string | null;
   workspaceId?: string | null;
 }) {
@@ -1648,42 +1650,23 @@ export function ToolCard(props: {
     if (!["read", "write", "edit", "delete", "image"].includes(kind())) return null;
     return toolFilePath(detailedToolCall(props.call));
   });
-  const openFile: OpenToolFile = (path, base) => {
-    if (props.activateFileWorkspace && !props.activateFileWorkspace()) {
+  const openFile: OpenToolFile = (path, base, menu) => {
+    const workspace = activeWorkspace();
+    const context = props.fileContext ? props.fileContext() : workspace && {
+      root: workspace.rootPath, workspaceId: workspace.id, isRemoteWorkspace: isRemoteWorkspace(workspace),
+      sessionId: activeSessionId(), deviceId: deviceContext(), pane: 0 as const,
+    };
+    const target = sessionFileTarget(context, path, base);
+    if (!target) {
       pushToast(tr("chat.historyActionNotReady"), "warning");
       return;
     }
-    const workspace = activeWorkspace();
-    if (!workspace?.rootPath) {
-      pushToast(tr("git.noWorkspaceTitle"), "warning");
-      return;
-    }
-    if (/^openbitfun:\/\//i.test(path.trim())) {
-      const resolvedUri = resolveOpenBitFunFileUri(path, {
-        workspaceId: props.workspaceId ?? workspace.id,
-        sessionId: props.sessionId ?? activeSessionId(),
-      });
-      if (!resolvedUri) return;
-      void openSessionFileLink({
-        path: resolvedUri.path,
-        workspaceId: props.workspaceId ?? workspace.id,
-        deviceId: deviceContext(),
-        isRemoteWorkspace: isRemoteWorkspace(workspace),
-      });
-      return;
-    }
-    const remote = isRemoteWorkspace(workspace);
-    const root = base ? resolveWorkspaceFilePath(base, workspace.rootPath, remote) : workspace.rootPath;
-    void openSessionFileLink({
-      path: resolveWorkspaceFilePath(path, root, remote),
-      workspaceId: props.workspaceId ?? workspace.id,
-      deviceId: deviceContext(),
-      isRemoteWorkspace: remote,
-    });
+    if (menu) showSessionFileMenu(menu, target);
+    else void openSessionFileLink(target);
   };
   let disposed = false;
   cleanup(() => { disposed = true; });
-  const openHeaderFile = async () => {
+  const openHeaderFile = async (menu?: ContextMenuEvent) => {
     let path = filePath();
     if (!path) return;
     const call = props.call;
@@ -1699,7 +1682,7 @@ export function ToolCard(props: {
       }
       path = toolFilePath(whole);
     }
-    if (path) openFile(path);
+    if (path) openFile(path, undefined, menu);
   };
   const stats = computed(() => (kind() === "edit" || kind() === "write" ? diffStatsOf(props.call) : null));
   const exitCode = computed(() => (kind() === "exec" ? exitCodeOf(props.call) : undefined));
@@ -1735,6 +1718,7 @@ export function ToolCard(props: {
     live={props.live}
     muted={muted()} confirmation={state() === "confirmation"} hint={hoverHint() || undefined}
     onToggle={() => toggleCard(props.cardId)}
+    onHeaderContextMenu={filePath() ? event => void openHeaderFile(event) : undefined}
     actions={<>
       <If when={subagentHeaderAction()}>
         <IconButton icon="panel-right" size="xs" iconSize={toolCardMetrics.iconSize}
@@ -1746,7 +1730,7 @@ export function ToolCard(props: {
       <If when={filePath() ?? ""}>
         {() => <IconButton icon="external-link" size="xs" iconSize={toolCardMetrics.iconSize}
           accessibilityLabel={"open-tool-file-" + props.call.name}
-          tooltip={tr("sessions.openInFiles")}
+          tooltip={tr("files.openFile")}
           style={{ alignSelf: "center", width: toolCardHeaderHeight(), height: toolCardHeaderHeight() }}
           onPress={() => void openHeaderFile()} />}
       </If>

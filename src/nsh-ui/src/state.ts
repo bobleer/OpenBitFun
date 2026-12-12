@@ -378,7 +378,7 @@ export const auxPaneOverlayWidth = signal(AUX_DEFAULT_WIDTH);
 export const auxPaneHeight = signal(AUX_DEFAULT_HEIGHT);
 export const auxPaneMaximized = signal(false);
 export const auxPaneSide = signal<AuxPaneSide>("right");
-export const auxSelectedFilePath = signal<string | null>(null);
+export const auxFileRequest = signal<{ path: string; line?: number } | null>(null);
 /** Which split pane (0 = primary/left, 1 = secondary/right) AuxPane is currently pinned to. */
 export const auxOwnerPane = signal<0 | 1>(0);
 
@@ -410,7 +410,7 @@ export function toggleAuxDockBottom(): void {
   auxPaneSide.update(side => (side === "bottom" ? "right" : "bottom"));
 }
 
-export function openInAuxPane(tab: AuxPaneTab, filePath?: string | null, ownerPane?: 0 | 1): void {
+export function openInAuxPane(tab: AuxPaneTab, filePath?: string | null, ownerPane?: 0 | 1, line?: number): void {
   const wasOpen = auxPaneOpen();
   batch(() => {
     if (ownerPane !== undefined) {
@@ -420,7 +420,7 @@ export function openInAuxPane(tab: AuxPaneTab, filePath?: string | null, ownerPa
     }
     auxPaneTab.set(tab);
     if (filePath !== undefined) {
-      auxSelectedFilePath.set(filePath);
+      auxFileRequest.set(filePath ? { path: filePath, line } : null);
     }
     auxPaneOpen.set(true);
   });

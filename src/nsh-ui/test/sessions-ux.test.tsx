@@ -139,6 +139,10 @@ for (const { name, root, input, resolved, expected } of [
     const app = await open("../App.tsx", { ...DESKTOP, platform: "windows", host: { handlers: backend.handlers } });
     await openSession(app, "NSH skeleton");
     await app.press("label:explore-group-explore:tool:view-image");
+    await app.rightClick("open-tool-file-view_image");
+    await app.chooseMenuItem("Reveal in file manager");
+    await app.waitUntil(() => backend.reveals.length === 1);
+    expect(backend.reveals).toEqual([expected]);
     await app.press("open-tool-file-view_image");
     await app.waitUntil(() => backend.calls.some(call => call.action === "get_file_metadata"));
     expect(backend.calls.find(call => call.action === "get_file_metadata")?.request)
@@ -160,6 +164,10 @@ test("tool file preview opens a glob match relative to the search directory", as
   await openSession(app, "NSH skeleton");
   await app.press("label:explore-group-explore:tool:glob-call");
   await app.press("tool-card-Glob");
+  await app.rightClick(name);
+  await app.chooseMenuItem("Reveal in file manager");
+  await app.waitUntil(() => backend.reveals.length === 1);
+  expect(backend.reveals).toEqual([full]);
   await app.press(name);
   await app.waitFor("image-viewer-toolbar");
   expect(backend.calls.find(call => call.action === "read_file_content")?.request)
@@ -195,11 +203,7 @@ test("tool file preview fetches a shortened result path before opening it", asyn
     .toMatchObject({ workspaceId: "workspace-1", path: full });
 });
 
-test("tool file preview in a split session reads a relative POSIX filename on its fleet device", async () => {
-  const input = "docs/找茬记录/a\\b#1%20.png";
-  const path = `/srv/repo/${input}`;
-  const backend = createBackend({ fileContent: { [path]: previewPng } });
-  withCustomTurns(backend, { "s-b1": [imageToolTurn(input)] });
+async function openSplitWithRemoteSession(backend: ReturnType<typeof createBackend>) {
   const host = fleetObpHost(backend, {
     fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
     navigator: { revision: 1, full: true, removedDeviceIds: [], totals: { running: 0, waiting: 0, unread: 0 }, devices: [
@@ -214,6 +218,40 @@ test("tool file preview in a split session reads a relative POSIX filename on it
   await app.press("id:session-split-toggle");
   await app.waitFor("id:secondary-session-pane");
   await app.press("id:sidebar-session-s-b1");
+  return { app, host };
+}
+
+test("an oversized media link uses the split session owner for both metadata and fallback", async () => {
+  const backend = createBackend();
+  const path = "/srv/repo/clips/demo.mp4";
+  withCustomTurns(backend, { "s-b1": [{
+    id: "media", userMessage: { content: "Show the video" },
+    modelRounds: [{ assistantMessage: { content: '<video src="clips/demo.mp4"></video>' } }],
+  }] });
+  const invoke = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = data => {
+    const { action } = data as { action: string };
+    if (action === "get_file_metadata") return { ok: true, value: { size: 100 * 1024 * 1024 } };
+    if (action === "resolve_file_open_action") {
+      return { ok: true, value: { action: "unsupported", category: "media", reason: "remote_workspace_external_unavailable" } };
+    }
+    return invoke(data);
+  };
+  const { app, host } = await openSplitWithRemoteSession(backend);
+  await app.press("id:secondary-session-pane >> label:doc-video-open");
+  await app.waitUntil(() => host.fleetCalls.some(c => c.command === "resolve_file_open_action"));
+  const calls = host.fleetCalls.filter(c => ["get_file_metadata", "resolve_file_open_action", "read_file_content"].includes(c.command));
+  expect(calls.map(c => [c.command, c.target])).toEqual([["get_file_metadata", "dev-b"], ["resolve_file_open_action", "dev-b"]]);
+  for (const call of calls) expect(call.args.request).toMatchObject({ workspaceId: "ws-b", path });
+  expect(backend.reveals).toEqual([]);
+});
+
+test("tool file preview in a split session reads a relative POSIX filename on its fleet device", async () => {
+  const input = "docs/找茬记录/a\\b#1%20.png";
+  const path = `/srv/repo/${input}`;
+  const backend = createBackend({ fileContent: { [path]: previewPng } });
+  withCustomTurns(backend, { "s-b1": [imageToolTurn(input)] });
+  const { app, host } = await openSplitWithRemoteSession(backend);
   await app.press("id:secondary-session-pane >> label:explore-group-explore:tool:view-image");
   await app.press("id:secondary-session-pane >> label:open-tool-file-view_image");
   await app.waitFor("image-viewer-toolbar");

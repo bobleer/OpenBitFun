@@ -294,8 +294,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
         selectPresentation: "dropdown",
         defaultValue: "auto",
         options: [
-          { value: "auto", label: "Auto (preview small files, open large or Office externally)", labelKey: "settings.opt.fileLinkAuto" },
-          { value: "inline_preview", label: "Prefer inline preview (with safety size limits)", labelKey: "settings.opt.fileLinkInline" },
+          { value: "auto", label: "Automatic", labelKey: "settings.opt.fileLinkAuto" },
+          { value: "inline_preview", label: "Prefer inline preview", labelKey: "settings.opt.fileLinkInline" },
           { value: "external_app", label: "Always open in default app", labelKey: "settings.opt.fileLinkExternal" },
         ],
         optional: true,

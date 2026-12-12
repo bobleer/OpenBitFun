@@ -70,6 +70,24 @@ the mobile app's `nsh.lock`. Update these patches together with the NSH pin.
 Run `pnpm run nsh-ui:dev` for web hot reload. To verify the release bundle,
 run `pnpm run desktop-nsh:web` followed by `node scripts/test-nsh-web-motion.mjs`.
 
+## NSH 0.9.0 desktop TextView menus
+
+NSH displays custom menu items throughout a Markdown view. The desktop runner
+applies `base.patch` so each item can opt into `linkSchemes`. Only links with
+a listed URI scheme show the item. An empty string matches paths, including
+Windows drive paths. Plain text, anchors and query-only links keep their usual
+menus. The UI still resolves the selected link and checks local shell access.
+
+The stock `nsh test` binary uses its own copy of `nsh-base`. To verify the
+filter when upgrading NSH, test the staged crate outside the workspace.
+
+```sh
+base=$(node --input-type=module -e 'import { baseSource } from "./scripts/nsh-motion-runtime.mjs"; console.log(baseSource())')
+work=$(mktemp -d)
+cp -R "$base" "$work/nsh-base"
+cargo test --manifest-path "$work/nsh-base/Cargo.toml" --locked --lib --no-default-features context_menu_link_schemes
+```
+
 ## NSH 0.9.0 selection and keyboard focus
 
 The platform input adapters preserve the current focus-ring state during a

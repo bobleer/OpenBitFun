@@ -46,7 +46,7 @@ import {
   isRemoteWorkspace as isRemoteWorkspaceRecord,
   resolveWorkspaceMarkdownLink,
 } from "../shared/workspaceUtils";
-import { openFileExternally } from "../fileOpenAction";
+import { canUseLocalFileActions, openFileExternally, revealFileInManager } from "../fileOpenAction";
 import {
   activeFileEditorOptions,
   activeFileEditorConfig,
@@ -148,7 +148,7 @@ import {
 import {
   activeSession,
   activeSessionDevice,
-  auxSelectedFilePath,
+  auxFileRequest,
   composerText,
   focusedPane,
   navigateScene,
@@ -693,7 +693,7 @@ function isRemoteWorkspace(): boolean {
 }
 
 function revealInExplorerDisabled(): boolean {
-  return isRemoteWorkspace() || isRemotePeerContext(deviceContext()) || !isDesktopLocalShell();
+  return !canUseLocalFileActions({ deviceId: deviceContext(), isRemoteWorkspace: isRemoteWorkspace() });
 }
 
 function revealInExplorerDisabledLabel(): string {
@@ -704,26 +704,16 @@ function openExternalDisabledLabel(): string {
   return isRemoteWorkspace() ? tr("files.openExternalLocalOnly") : tr("files.openExternalDesktopOnly");
 }
 
-async function openInDefaultApp(path: string): Promise<void> {
-  await openFileExternally({
-    path,
-    workspaceId: activeWorkspaceId(),
-    deviceId: deviceContext(),
-    isRemoteWorkspace: isRemoteWorkspace(),
-  });
+function localFileTarget(path: string) {
+  return { path, workspaceId: activeWorkspaceId(), deviceId: deviceContext(), isRemoteWorkspace: isRemoteWorkspace() };
 }
 
-async function revealInSystemExplorer(path: string): Promise<void> {
-  if (revealInExplorerDisabled()) {
-    pushToast(revealInExplorerDisabledLabel(), "error");
-    return;
-  }
-  const workspaceId = activeWorkspaceId();
-  try {
-    await invokeCommand<unknown>("reveal_in_explorer", { path, ...(workspaceId ? { workspaceId } : {}) });
-  } catch (error) {
-    pushToast(localizeHostError(error instanceof Error ? error.message : String(error)), "error");
-  }
+function openInDefaultApp(path: string) {
+  return openFileExternally(localFileTarget(path));
+}
+
+function revealInSystemExplorer(path: string) {
+  return revealFileInManager(localFileTarget(path));
 }
 
 /** A path the explorer should scroll to once its row is loaded and shown. */
@@ -3606,14 +3596,24 @@ function PreviewBody(props: { compact?: boolean }) {
                 subtitle={file().note ? localizeHostError(file().note!) : tr("files.binaryNoPreview")}
               />
               <If when={!revealInExplorerDisabled()}>
-                <Button
-                  label={tr("files.openInDefaultApp")}
-                  accessibilityLabel="file-open-external"
-                  variant="ghost"
-                  size="sm"
-                  leadingIcon="external-link"
-                  onPress={() => void openInDefaultApp(file().path)}
-                />
+                <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.sm }}>
+                  <Button
+                    label={tr("files.revealInFinder")}
+                    accessibilityLabel="file-reveal-in-manager"
+                    variant="ghost"
+                    size="sm"
+                    leadingIcon="folder"
+                    onPress={() => void revealInSystemExplorer(file().path)}
+                  />
+                  <Button
+                    label={tr("files.openInDefaultApp")}
+                    accessibilityLabel="file-open-external"
+                    variant="ghost"
+                    size="sm"
+                    leadingIcon="external-link"
+                    onPress={() => void openInDefaultApp(file().path)}
+                  />
+                </View>
               </If>
             </View>
           </If>
@@ -4251,12 +4251,18 @@ export function FilesScene(props: { compact?: boolean } = {}) {
   });
 
   effect(() => {
-    const requested = auxSelectedFilePath();
+    const requested = auxFileRequest();
     if (!requested) return;
-    if (openFile()?.path !== requested) {
-      void openFileAt(requested);
-    }
-    auxSelectedFilePath.set(null);
+    auxFileRequest.set(null);
+    untracked(async () => {
+      const { path, line } = requested;
+      const key = editorSelectionKey(path);
+      pendingRevealLine.set(null);
+      if (openFile()?.path !== path || selectedPath() !== path) await openFileAt(path);
+      if (line && key === editorDocumentKey() && selectedPath() === path) {
+        pendingRevealLine.set({ key, line });
+      }
+    });
   });
 
   return (

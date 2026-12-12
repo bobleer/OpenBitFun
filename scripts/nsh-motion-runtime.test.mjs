@@ -64,6 +64,7 @@ test('applyPatch reports the failing patch path on mismatch', () => {
 
 test('.gitattributes pins patch files and patches/ assets to LF', () => {
   const checked = [
+    'patches/nsh-0.9.0/base.patch',
     'patches/nsh-0.9.0/web.patch',
     'patches/nsh-0.9.0/windows.patch',
     'patches/nsh-0.9.0/FrameAnimator.java',

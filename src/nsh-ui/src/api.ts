@@ -183,11 +183,11 @@ export const removeRecentWorkspace = (workspaceId: string) =>
 export const updateWorkspaceInfo = (workspaceId: string, name: string) =>
   invokeCommand<WorkspaceRecord>("update_workspace_info", { workspaceId, name });
 
-export const revealInExplorer = (path: string, workspaceId?: string) =>
+export const revealInExplorer = (path: string, workspaceId?: string, route?: InvokeCommandOptions) =>
   invokeCommand<unknown>("reveal_in_explorer", {
     path,
     ...(workspaceId ? { workspaceId } : {}),
-  });
+  }, route);
 
 export const listSessions = async (
   workspaceId: string,
