@@ -34,6 +34,8 @@ import {
   refreshSessionsSilently,
   revealedDevice,
   selectWorkspace,
+  sessionAgentTypes,
+  sessionKey,
   secondarySessionDevice,
   secondarySessionId,
   splitPaneOpen,
@@ -311,6 +313,8 @@ function isLiveActiveMark(mark: MarkState): boolean {
 function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: TreeSession; indent: number; onNavigate?: () => void }) {
   const hovered = signal(false);
   const menuOpen = signal(false);
+  const agent = () => sessionAgentTypes()[sessionKey(props.row.sessionId, fleetActive() ? props.node.deviceId : "")]
+    ?? props.row.agentType;
   const active = () =>
     (activeSessionId() === props.row.sessionId && (!fleetActive() || activeSessionDevice() === props.node.deviceId)) ||
     (splitPaneOpen() &&
@@ -375,9 +379,9 @@ function SessionRow(props: { node: DeviceTreeNode; workspaceId: string; row: Tre
             accessibilityLabel={tr("session.importedSource", { source: externalSessionSourceLabel(props.row.importedSource || props.row.source || "") })}
           />
         </If>
-        <If when={!props.row.importedSource && !props.row.source && isAcpAgentType(props.row.agentType)}>
+        <If when={!props.row.importedSource && !props.row.source && isAcpAgentType(agent())}>
           <Badge
-            label={agentLabel(props.row.agentType!)}
+            label={agentLabel(agent()!)}
             size="xs"
             surface="chrome"
             accessibilityLabel={`acp-session-badge-${props.row.sessionId}`}

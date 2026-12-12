@@ -734,6 +734,17 @@ function localizeAcpError(locale: AppLocale, rawText: string): string | null {
     /ACP|thread_active_writer|already has an active writer|Cannot change this thread's model provider|Codex session is in use by another/i.test(rawText);
   if (!isAcpText) return null;
   const unwrapped = unwrapAcpProtocolText(rawText);
+  if (/The ACP conversation changed|The active ACP agent (?:has )?changed|An ACP handoff requires an external agent/i.test(unwrapped)) {
+    return trForLocale(locale, "sessions.handoffStale");
+  }
+  if (/An ACP agent handoff requires a workspace|Cannot resolve the workspace for this ACP conversation|This ACP conversation belongs to a different workspace/i.test(unwrapped)) {
+    return trForLocale(locale, "sessions.handoffWorkspace");
+  }
+  const restore = unwrapped.match(/Restore the unfinished conversation with (.+) before switching ACP agents/i);
+  if (restore) return trForLocale(locale, "sessions.handoffRestore", { name: restore[1]! });
+  if (/The saved ACP agent binding is unreadable/i.test(unwrapped)) {
+    return trForLocale(locale, "sessions.handoffUnreadable");
+  }
 
   const providerMatch = unwrapped.match(
     /Cannot change this thread's model provider from [`'"]?([^`'"\s]+)[`'"]? to [`'"]?([^`'"\s]+)[`'"]? on resume/i,

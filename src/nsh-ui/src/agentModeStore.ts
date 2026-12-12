@@ -3,11 +3,11 @@
 //
 // The host owns all of it. `get_session_mode_catalog` answers the entries in the
 // order every composer draws them (profiles first, retired and assistant-only ids
-// left out, aliases resolved), which of them the session may switch to — a
-// session that already ran a turn keeps its agent — and the default a new session
-// starts as, resolved from the `app.flow_chat` preference. `update_session_mode`
+// left out, aliases resolved), which modes can be bound to the session and
+// the default for new sessions from `app.flow_chat`. `update_session_mode`
 // refuses to rebind a started session (`session_mode_locked`) and records the pick
-// as `last_mode_id`. This store only mirrors the answer for the composer.
+// as `last_mode_id`. An ACP recipient for the next message is staged separately
+// in acpSessionStore and only takes effect when the host admits that turn.
 
 import { computed, signal } from "nsh";
 import {
@@ -17,6 +17,7 @@ import {
   type WorkspaceRecord,
 } from "./api";
 import { currentLocale, tr } from "./i18n";
+import { acpClientIdOf, isAcpAgentType } from "./shared/acpIdentity";
 import { isAssistantWorkspace } from "./shared/workspaceUtils";
 import {
   DEFAULT_AGENT_TYPE,
@@ -61,17 +62,7 @@ export interface AgentChoice {
   statusHint?: string;
 }
 
-export function acpClientIdOf(agentType: string | null | undefined): string | null {
-  const trimmed = (agentType ?? "").trim();
-  if (trimmed.length <= 4) return null;
-  if (!trimmed.toLowerCase().startsWith("acp:")) return null;
-  const clientId = trimmed.slice(4).trim();
-  return clientId || null;
-}
-
-export function isAcpAgentType(agentType: string | null | undefined): boolean {
-  return acpClientIdOf(agentType) !== null;
-}
+export { acpClientIdOf, isAcpAgentType };
 
 export function acpClientIdForExternalEcosystem(ecosystemId: string | null | undefined): string | null {
   switch ((ecosystemId ?? "").trim().toLowerCase()) {

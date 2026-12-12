@@ -298,6 +298,7 @@ import { ensureSendPolicy, midTurnSendPolicy } from "../sendPolicyStore";
 import { runAfterInitialHydration } from "../startupScheduler";
 import {
   type AgentChoice,
+  acpClientIdOf,
   agentCatalogNotice,
   agentChoices,
   agentIdsMatch,
@@ -319,13 +320,14 @@ import {
   secondaryAgentChoices,
 } from "../agentModeStore";
 import {
+  composerAgentType,
+  previewAcpHandoff,
   acpCommandsForSession,
   acpExtraConfigOptions,
   acpModelLabelForSession,
   acpOptionsForSession,
   acpResumeErrorForSession,
-  acpSessionError,
-  acpSessionLoadingKey,
+  acpOptionMutation,
   connectAcpSessionOptions,
   observeAcpSessionOptions,
   selectAcpSessionModel,
@@ -624,6 +626,7 @@ import {
   type SideQuestion,
   type SideQuestionTarget,
 } from "../btwStore";
+import { AcpHandoffPreview } from "../ui/AcpHandoffPreview";
 import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
 import { sessionMenuItems } from "../ui/sessionActions";
 import { ReviewLauncherDialog } from "../ui/ReviewLauncher";
@@ -4679,6 +4682,17 @@ function TranscriptBlockCell(props: {
             />
           )}
         </If>
+        <If when={isAcpAgentType(userRow()?.agentType)}>
+          <View
+            testID={`turn-acp-agent-${userRow()?.turnId}`}
+            style={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingTop: space.sm }}
+          >
+            <Icon name="agent" size={space.md} color={palette().textSecondary} />
+            <Text style={{ ...textStyle("caption", { color: palette().textSecondary }), numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1 }}>
+              {agentLabel(userRow()?.agentType ?? "")}
+            </Text>
+          </View>
+        </If>
 
         <If when={textRow()}>
           {r => <TranscriptTextRow row={r} pane={props.pane ?? 0} searchKey={searchKey()} />}
@@ -5890,6 +5904,7 @@ function createComposerSlash(pane: ComposerSlashPane) {
   const catalog = createSlashCommandCatalog();
   const mcp = createMcpPromptCatalog();
   const scope = computed(() => composerSlashScope(pane));
+  const handoff = () => !pane.isBtw && (pane.index === 1 ? secondaryComposerDraft : primaryComposerDraft).acpHandoff();
   const placement = signal<Placement>("top");
   const selectedIndex = signal(0);
   const dismissedDraft = signal<string | null>(null);
@@ -5936,7 +5951,8 @@ function createComposerSlash(pane: ComposerSlashPane) {
       { label: "sessions.slashSkillsSection", rows: matches.skills().map(item => ({ kind: "skill", item })) },
     ];
     let offset = 0;
-    return groups.filter(group => group.rows.length > 0).map(group => {
+    return groups.filter(group => group.rows.length > 0 && (!handoff() || inlineToken()
+      || group.label === "sessions.acpSlashSection")).map(group => {
       const section = { ...group, offset };
       offset += group.rows.length;
       return section;
@@ -6229,6 +6245,18 @@ function createComposerSlash(pane: ComposerSlashPane) {
         return;
       }
     }
+    if (handoff()) {
+      if (messagePaneHasWork(pane.index)) {
+        notice(tr("sessions.handoffBusy"));
+        return;
+      }
+      // A command for the new recipient must reach it verbatim, even when a
+      // local slash command happens to have the same name.
+      if (pane.draft().trimStart().startsWith("/")) {
+        await pane.send(pane.draft(), policy);
+        return;
+      }
+    }
     // Resolve a chosen native row without inserting an intermediate slash command into the undo history.
     const draft = choice ? "/" + choice.commandName : pane.draft();
     const owner = scope();
@@ -6373,7 +6401,7 @@ const secondarySlash = createComposerSlash({
   modelAnchor: () => secondaryComposerModelAnchor() ?? secondaryComposerPlusAnchor(),
   focus: () => secondaryComposerInputRef?.focus(), focused: secondaryComposerFocused, error: secondaryTurnError.set,
   reloadTurns: id => { void loadSecondaryTurns(id, { silent: true }); },
-  send: async (text, policy, externalCommand) => { await sendSecondaryTurn(text, policy, { externalCommand }); },
+  send: async (text, policy, externalCommand) => { await sendSecondaryTurn(text, policy, { externalCommand, useAcpHandoff: true }); },
 });
 
 function submitSideQuestionPrompt(rawText?: string): void {
@@ -6644,6 +6672,7 @@ async function sendComposerTurn(
   // waits in its queue; the composer clears immediately and follows the answer.
   const outcome = await sendTurn(text, sendDuringTurn, {
     externalCommand,
+    useAcpHandoff: true,
     onQueued: info => {
       recordQueuedFromSubmit(info.sessionId, info.turnId, info.content, info.attachmentCount, info.attachments, info.referenceDraft);
       void loadQueueForSession(info.sessionId, true);
@@ -8341,6 +8370,9 @@ interface SessionComposerProps {
  * The shared ChatComposer owns layout while this component supplies session controls.
  */
 function SessionComposer(props: SessionComposerProps) {
+  const handoff = (props.pane === 1 ? secondaryComposerDraft : primaryComposerDraft).acpHandoff;
+  const handoffBusy = () => props.pane !== "btw" && messagePaneHasWork(props.pane);
+  const showInlineAgent = () => props.pane !== "btw" && isAcpAgentType(agentTypeOf(props.sessionId(), props.deviceId?.()));
   const paneWidth = signal(0);
   const localDrag = props.dragActive ?? signal(false);
   const localComposing = signal(false);
@@ -8484,7 +8516,12 @@ function SessionComposer(props: SessionComposerProps) {
               }
             : undefined
         }
-        aboveCard={props.aboveCard}
+        aboveCard={<>
+          {props.aboveCard}
+          <If when={props.pane !== "btw" && Boolean(handoff())}>
+            <AcpHandoffPreview draft={handoff} message={props.draft} busy={handoffBusy} />
+          </If>
+        </>}
         belowCard={props.belowCard}
       >
         <ChatComposer
@@ -8652,10 +8689,10 @@ function SessionComposer(props: SessionComposerProps) {
                   />
                 </If>
               </View>
-              <If when={!collapseInline() && props.showAgentPicker !== false}>
+              <If when={(!collapseInline() || showInlineAgent()) && props.showAgentPicker !== false}>
                 <AgentPickerTrigger
                   pane={props.pane}
-                  compact={isTouch}
+                  compact={collapseInline}
                   sessionId={props.pane === "btw" ? () => currentSideQuestionParent()?.sessionId ?? null : props.sessionId}
                   deviceId={props.deviceId}
                   workspaceId={props.workspaceId}
@@ -8685,7 +8722,8 @@ function SessionComposer(props: SessionComposerProps) {
               {sessionControls()}
               <ComposerSubmitAction
                 running={props.running}
-                canSend={props.canSend}
+                canSend={() => props.canSend() && (props.pane === "btw" || !handoff()
+                  || (handoff()?.status === "ready" && !handoffBusy()))}
                 willQueue={() => props.pane !== "btw" && props.running()
                   && (Boolean(props.references?.().length) || midTurnSendPolicy(policyDevice()) === "queue")}
                 disabled={props.disabled}
@@ -8793,7 +8831,9 @@ function ComposerOverlays() {
           onPressOutside={() => closePickers()}
           onCancel={() => closePickers()}
         >
-          <AgentPickerSurface placement={agentPickerPlacement()} />
+          <If when={acpPickerTarget()} else={<AgentPickerSurface placement={agentPickerPlacement()} />}>
+            {target => <AcpHandoffPicker target={target()} placement={agentPickerPlacement()} />}
+          </If>
           <ToastHost inOverlay />
         </PopupOverlay>
       </PopupPresence>
@@ -9047,7 +9087,7 @@ function ComposerDock() {
       onPlusAnchorEl={el => {
         quickActionsAnchor.set(el);
       }}
-      plusItems={compact => composerPlusItems(compact && !followed()).filter(item => !followed() || item.id !== "actions")}
+      plusItems={compact => composerPlusItems(compact && !followed() && !isAcpAgentType(agentTypeOf(activeSessionId()))).filter(item => !followed() || item.id !== "actions")}
       showAgentPicker={!followed() && !agentPickerHidden()}
       showModelPicker={!followed()}
       showReasoning={!followed()}
@@ -9272,7 +9312,8 @@ function AgentPickerTrigger(props: {
   let triggerRef: ViewRef | null = null;
   const sessionId = props.sessionId ?? activeSessionId;
   const locked = props.locked ?? agentPickerLocked;
-  const modeType = () => agentTypeOf(sessionId(), props.deviceId?.());
+  const modeType = () => props.pane === "btw" ? agentTypeOf(sessionId(), props.deviceId?.())
+    : composerAgentType(sessionId(), props.deviceId?.());
   const label = props.accessibilityLabel ?? "agent-picker";
   const openHere = () => agentPickerOpen() && (agentPickerTarget()?.pane ?? 0) === props.pane;
   return (
@@ -9611,7 +9652,7 @@ function ModelReasoningCapsule(props: {
     if (props.btwMode) return null;
     const sid = props.sessionId ? props.sessionId() : activeSessionId();
     const dev = props.deviceId ? props.deviceId() : activeSessionDevice();
-    const agent = agentTypeOf(sid, dev);
+    const agent = composerAgentType(sid, dev);
     return isAcpAgentType(agent) ? agent : null;
   });
   const resolvedLabel = computed(() => {
@@ -10485,6 +10526,7 @@ function QuickActionsSurface(props: { placement: Placement }) {
 type AgentSubmenuKind = "builtin" | "external";
 
 function AgentRow(props: {
+  onHandoff?: (choice: AgentChoice) => void;
   choice: AgentChoice;
   currentModeId: () => string;
   locked: () => boolean;
@@ -10504,7 +10546,7 @@ function AgentRow(props: {
       ? props.choice.statusHint
       : agentDescription(props.choice).trim();
   const rowDisabled = () =>
-    props.locked() || (!current() && !needsSetup() && props.choice.switchable === false);
+    props.locked() || (!props.onHandoff && !current() && !needsSetup() && props.choice.switchable === false);
   const rowDimmed = () => rowDisabled() && !current();
   return (
     <View
@@ -10523,7 +10565,8 @@ function AgentRow(props: {
           openDeviceSettings("mcp", props.settingsDeviceId(), "acp");
           return;
         }
-        void chooseAgentMode(props.choice.id);
+        if (props.onHandoff) props.onHandoff(props.choice);
+        else void chooseAgentMode(props.choice.id);
       }}
       style={{
         ...popoverRowStyle(false, rowDimmed()),
@@ -10605,6 +10648,7 @@ function AgentSubmenuTriggerRow(props: {
 }
 
 function AgentSubmenuContent(props: {
+  onHandoff?: (choice: AgentChoice) => void;
   kind: () => AgentSubmenuKind;
   builtinChoices: () => AgentChoice[];
   externalChoices: () => AgentChoice[];
@@ -10653,6 +10697,7 @@ function AgentSubmenuContent(props: {
                   currentModeId={props.currentModeId}
                   locked={props.locked}
                   settingsDeviceId={props.settingsDeviceId}
+                  onHandoff={props.onHandoff}
                   tooltipPlacement={tooltipSide()}
                   slidingHighlight
                   onRowLayout={(y, height) => recordRowRect(choice().id, y, height)}
@@ -10752,6 +10797,76 @@ function AgentSubmenuSurface(props: {
         settingsDeviceId={props.settingsDeviceId}
         tooltipPlacement={props.placement}
       />
+    </View>
+  );
+}
+
+function acpPickerTarget(): AgentPickerTarget | null {
+  const target = agentPickerTarget();
+  if (!target || target.pane === "btw" || !target.locked()) return null;
+  const id = target.sessionId();
+  const device = target.deviceId?.() ?? activeSessionDevice();
+  if (!id || !isAcpAgentType(agentTypeOf(id, device)) || isSubagentSession(sessionKey(id, device))) return null;
+  return target;
+}
+
+/** After the first turn, offer a recipient for the next message. The normal
+ * update_session_mode operation stays locked, including for older hosts. */
+function AcpHandoffPicker(props: { target: AgentPickerTarget; placement: Placement }) {
+  const target = props.target;
+  const sessionId = target.sessionId()!;
+  const deviceId = target.deviceId?.() ?? activeSessionDevice();
+  const workspaceId = target.workspaceId?.() ?? "";
+  const owner = agentTypeOf(sessionId, deviceId);
+  const fromClientId = acpClientIdOf(owner)!;
+  const status = signal<"loading" | "ready" | "unsupported" | "failed">("loading");
+  const motion = usePopoverMotion(() => props.placement, "start", () => closePickers());
+  const choices = computed(() => partitionAgentChoices(
+    agentPickerUsesAlternateCatalog(target) ? secondaryAgentChoices() : agentChoices(),
+  ).external);
+  const busy = () => target.pane !== "btw" && messagePaneHasWork(target.pane);
+  const changed = () => !workspaceId || target.sessionId() !== sessionId || target.workspaceId?.() !== workspaceId
+    || (target.deviceId?.() ?? activeSessionDevice()) !== deviceId || agentTypeOf(sessionId, deviceId) !== owner;
+  const locked = () => busy() || changed() || status() !== "ready";
+  const header = () => {
+    if (changed()) return tr("sessions.handoffStale");
+    if (busy()) return tr("sessions.handoffBusy");
+    if (status() === "loading") return tr("common.loading");
+    if (status() === "failed") return tr("sessions.handoffFailed");
+    if (status() === "unsupported") return tr("sessions.handoffUnsupported");
+    return tr("sessions.handoffNext");
+  };
+  void observeAcpSessionOptions(sessionId, owner, workspaceId, deviceId, true).then(options => {
+    status.set(!options ? "failed" : options.supportsAgentHandoff ? "ready" : "unsupported");
+  });
+  const choose = (choice: AgentChoice) => {
+    const toClientId = acpClientIdOf(choice.id);
+    if (locked() || !toClientId) return;
+    closePickers();
+    if (toClientId === fromClientId) {
+      const composer = target.pane === 1 ? secondaryComposerDraft : primaryComposerDraft;
+      composer.acpHandoff.set(undefined);
+    } else {
+      void previewAcpHandoff({
+        sessionId, deviceId, workspaceId, fromClientId, toClientId,
+        fromLabel: agentLabel(owner, choices().find(entry => entry.id === owner)?.label),
+        toLabel: choice.label,
+      });
+    }
+    (target.pane === 1 ? secondaryComposerInputRef : composerInputRef)?.focus();
+  };
+  return (
+    <View testID="agent-picker-popover" style={[
+      overlayPopoverStyle(280),
+      { minWidth: 176, gap: POPOVER_ROW_GAP, padding: POPOVER_PADDING, transformOrigin: popoverOrigin(props.placement, "start") },
+      motion.style,
+    ]}>
+      <Text style={{ ...textStyle("caption"), paddingHorizontal: POPOVER_ROW_PADDING_X, paddingVertical: space.xs }}>
+        {header()}
+      </Text>
+      <AgentSubmenuContent kind={() => "external"} builtinChoices={() => []} externalChoices={choices}
+        currentModeId={() => composerAgentType(sessionId, deviceId)} locked={locked}
+        settingsDeviceId={() => deviceId || deviceContext()} onHandoff={choose} />
     </View>
   );
 }
@@ -11256,7 +11371,7 @@ function ModelPickerOverlay() {
   const acpSessionTarget = computed(() => {
     const target = modelPickerTarget();
     if (!target || target.kind !== "session") return null;
-    const agent = agentTypeOf(target.sessionId, target.deviceId);
+    const agent = composerAgentType(target.sessionId, target.deviceId);
     if (!isAcpAgentType(agent)) return null;
     return { ...target, agentType: agent };
   });
@@ -11319,8 +11434,8 @@ function AcpOptionsSurface(props: {
   const name = () => agentLabel(props.agentType);
   const options = () => acpOptionsForSession(props.sessionId, props.deviceId);
   const extraOptions = () => acpExtraConfigOptions(options());
-  const key = () => (props.sessionId ? sessionKey(props.sessionId, props.deviceId) : "");
-  const loading = () => Boolean(key() && acpSessionLoadingKey() === key());
+  const mutation = () => acpOptionMutation(props.sessionId, props.deviceId, props.agentType);
+  const loading = () => Boolean(mutation()?.loading);
   const needsConnect = () => {
     const opts = options();
     if (!opts) return true;
@@ -11344,7 +11459,7 @@ function AcpOptionsSurface(props: {
           {tr("sessions.acpOptionsTitle", { name: name() })}
         </Text>
       </View>
-      <If when={acpSessionError()}>
+      <If when={mutation()?.error}>
         {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
       </If>
       <If
@@ -12941,8 +13056,8 @@ function PermissionCard(props: { requests?: () => PermissionRequestView[] } = {}
           <PromptAttention
             prompt={permissionAsPrompt(request())}
             placement="composer"
-            source=""
-            device={sessionDeviceLabel()}
+            source={isAcpAgentType(request().agentId) ? agentLabel(request().agentId) : ""}
+            device={sessionAttentionDevice(request().deviceId)}
             send={sendSessionPermission}
             testID={`session-prompt-${request().requestId}`}
             extraActions={
@@ -13035,8 +13150,8 @@ function SessionReviewNotes() {
   );
 }
 
-function PermissionPrompts(props: { sessionId?: () => string | null; padX?: () => number } = {}) {
-  const items = () => (props.sessionId ? permissionsForSession(props.sessionId()) : activePermissions());
+function PermissionPrompts(props: { sessionId?: () => string | null; deviceId?: () => string; padX?: () => number } = {}) {
+  const items = () => (props.sessionId ? permissionsForSession(props.sessionId(), props.deviceId?.()) : activePermissions());
   return (
     <If when={items().length > 0}>
       <View style={{ paddingHorizontal: props.padX ? props.padX() : primaryColumnPadX(), paddingTop: space.sm }}>
@@ -13432,7 +13547,7 @@ function followSearchRevealRequests(): void {
 
 // ── Secondary Split Session Pane (Pane 1) ───────────────────────────────────
 
-const secondaryPermissions = computed(() => permissionsForSession(secondarySessionId()));
+const secondaryPermissions = computed(() => permissionsForSession(secondarySessionId(), secondarySessionDevice()));
 const secondaryQuestions = computed(() => questionsForSession(secondarySessionId(), secondarySessionDevice()));
 
 const secondaryLiveRounds = computed<LiveModelRound[]>(() => secondaryLiveTurn()?.rounds ?? []);
@@ -14369,7 +14484,7 @@ function SecondarySessionPane(props?: { auxPaneHosted?: boolean }) {
       preComposer={
         <If when={Boolean(secondarySessionId())}>
           <>
-            <PermissionPrompts sessionId={secondarySessionId} padX={secondaryColumnPadX} />
+            <PermissionPrompts sessionId={secondarySessionId} deviceId={secondarySessionDevice} padX={secondaryColumnPadX} />
             <QuestionPrompts items={secondaryQuestions} device={secondaryDeviceLabel} padX={secondaryColumnPadX} />
             <ReviewQueue target={() => reviewParentTarget(1)} padding={secondaryColumnPadX} width={contentWidth} />
             <ReviewProgressInPane pane={1} />

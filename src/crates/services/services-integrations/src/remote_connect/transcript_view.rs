@@ -393,6 +393,7 @@ impl SessionTranscriptView {
         viewed_turn_id: Option<&str>,
     ) {
         self.is_subagent = metadata.is_subagent();
+        self.agent_type = Some(metadata.agent_type.clone());
         self.external_history = ExternalTranscriptHistory::from_metadata(metadata, viewed_turn_id);
         self.context_usage = if metadata.agent_type.starts_with("acp:") {
             metadata
@@ -615,6 +616,9 @@ pub struct TranscriptTurnFileChange {
 pub struct TranscriptTurnView {
     pub turn_id: String,
     pub turn_index: usize,
+    /// The agent that actually ran this turn, independent of later session changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_type: Option<String>,
     /// `user_dialog` or `manual_compaction`.
     pub kind: String,
     /// `active`, `done`, `failed` or `cancelled`.
@@ -755,6 +759,9 @@ pub struct TranscriptContextUsage {
 pub struct SessionTranscriptView {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_subagent: bool,
+    /// Current binding from the host, also present on an empty tail delta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_history: Option<ExternalTranscriptHistory>,
     pub session_id: String,
@@ -1037,6 +1044,7 @@ fn transcript_turn_view(turn: RemoteChatHistoryTurn) -> TranscriptTurnView {
         settled: !turn.is_in_progress,
         turn_id: turn.turn_id,
         turn_index: turn.turn_index,
+        agent_type: turn.agent_type,
         kind: turn.kind.unwrap_or_else(|| "user_dialog".to_string()),
         status: turn.status,
         user: TranscriptUserMessage {
@@ -1204,6 +1212,9 @@ fn turn_fingerprint(turn: &TranscriptTurnView) -> String {
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     };
     feed(turn.turn_id.as_bytes());
+    if let Some(agent) = &turn.agent_type {
+        feed(agent.as_bytes());
+    }
     feed(turn.status.as_bytes());
     feed(turn.items.len().to_string().as_bytes());
     for item in &turn.items {
@@ -1301,6 +1312,7 @@ pub fn session_transcript_view(
                 .or_else(|| cursor.map(ToOwned::to_owned));
             SessionTranscriptView {
                 is_subagent: false,
+                agent_type: None,
                 external_history: None,
                 session_id,
                 mode: "after".to_string(),
@@ -1314,6 +1326,7 @@ pub fn session_transcript_view(
         }
         None => SessionTranscriptView {
             is_subagent: false,
+            agent_type: None,
             external_history: None,
             session_id,
             mode: "full".to_string(),
@@ -1338,6 +1351,7 @@ pub fn session_transcript_view_before(
 ) -> SessionTranscriptView {
     SessionTranscriptView {
         is_subagent: false,
+        agent_type: None,
         external_history: None,
         session_id: session_id.into(),
         mode: "before".to_string(),
@@ -1414,6 +1428,40 @@ mod tests {
             serde_json::to_value(&view).unwrap()["contextUsage"],
             serde_json::json!({ "used": 0, "max": 4096 })
         );
+    }
+
+    #[test]
+    fn preserves_turn_agents_separately_from_the_current_session_and_legacy_turns() {
+        use openbitfun_services_core::session::SessionMetadata;
+        let mut design = history_turn(1, false);
+        design.agent_type = Some("acp:claude-code".into());
+        let mut plan = history_turn(2, false);
+        plan.agent_type = Some("acp:agy".into());
+        let turns = build_transcript_view(vec![history_turn(0, false), design, plan]);
+        let legacy = serde_json::to_value(&turns[0]).unwrap();
+        assert!(legacy.get("agentType").is_none());
+        assert_eq!(
+            serde_json::from_value::<TranscriptTurnView>(legacy).unwrap(),
+            turns[0]
+        );
+
+        let metadata = SessionMetadata::new(
+            "s".into(),
+            "test".into(),
+            "acp:codex".into(),
+            "primary".into(),
+        );
+        let mut full = session_transcript_view("s", turns.clone(), None, false);
+        full.attach_session_metadata(&metadata, None);
+        let json = serde_json::to_value(&full).unwrap();
+        assert_eq!(json["turns"][1]["agentType"], "acp:claude-code");
+        assert_eq!(json["turns"][2]["agentType"], "acp:agy");
+        assert_eq!(json["agentType"], "acp:codex");
+
+        let mut delta = session_transcript_view("s", turns, full.cursor.as_deref(), false);
+        delta.attach_session_metadata(&metadata, None);
+        assert!(delta.turns.is_empty());
+        assert_eq!(delta.agent_type.as_deref(), Some("acp:codex"));
     }
 
     fn history_turn(index: usize, in_progress: bool) -> RemoteChatHistoryTurn {
@@ -1981,6 +2029,7 @@ mod tests {
         };
         let mut view = SessionTranscriptView {
             is_subagent: false,
+            agent_type: None,
             external_history: None,
             session_id: "s".into(),
             mode: "full".into(),

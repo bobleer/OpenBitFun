@@ -46,10 +46,7 @@ export interface SessionSummary {
   persistedStatus?: string;
   /** The model the session is bound to, as the catalog names it. */
   modelName?: string;
-  /**
-   * The agent this session runs as. A session keeps the agent it started with, so
-   * this is also the proof that the binding can no longer change.
-   */
+  /** Active binding. In an ACP conversation earlier turns may have different authors. */
   agentType?: string;
   /** The host's unread receipt (`completed` / `error` / `interrupted`). */
   unreadCompletion?: string;
@@ -294,6 +291,7 @@ export interface TranscriptPublishedFigure {
 
 export interface TranscriptTurnView {
   turnId: string;
+  agentType?: string;
   turnIndex: number;
   /** `user_dialog` or `manual_compaction`. */
   kind: string;
@@ -331,6 +329,7 @@ export interface TranscriptContextUsage {
 }
 
 export interface SessionTranscriptView {
+  agentType?: string;
   isSubagent?: boolean;
   /** Last measured context size, when the session owner has a persisted reading. */
   contextUsage?: TranscriptContextUsage;
@@ -1252,7 +1251,17 @@ export type AcpSessionConfigOption =
       currentValue: boolean;
     };
 
+export interface AcpHandoffExcerpt {
+  turnId: string;
+  clientId: string;
+  question: string;
+  answer: string;
+}
+
 export interface AcpSessionOptions {
+  supportsAgentHandoff?: boolean;
+  handoffExcerpts?: AcpHandoffExcerpt[];
+  handoffRevision?: string;
   agentDisconnected?: boolean;
   needsInitialOptions?: boolean;
   availableCommands?: AcpAvailableCommand[];
@@ -1265,6 +1274,7 @@ export interface AcpSessionOptions {
 export const getAcpSessionOptions = (request: {
   sessionId: string;
   clientId: string;
+  handoffFromClientId?: string;
   observeOnly?: boolean;
   workspaceId?: string;
   workspacePath?: string;

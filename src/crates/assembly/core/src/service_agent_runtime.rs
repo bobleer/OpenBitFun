@@ -1375,6 +1375,7 @@ fn remote_chat_history_turn_from_core_turn(
             .filter(|delivery| delivery.execution_generation == turn.recovery_epoch.unwrap_or(0)),
         turn_id: turn.turn_id.clone(),
         turn_index: turn.turn_index,
+        agent_type: turn.agent_type.clone(),
         user_message_id: turn.user_message.id.clone(),
         kind: match turn.kind {
             DialogTurnKind::UserDialog => None,
@@ -2281,6 +2282,35 @@ fn scheduled_session_revert_port(
     Arc::new(ScheduledSessionManagementPort::new(coordinator, scheduler))
 }
 
+#[cfg(feature = "remote-connect")]
+fn bot_agent_choice(
+    requested: Option<&str>,
+    live: Option<&str>,
+    saved: Option<&crate::service::session::SessionMetadata>,
+) -> Option<String> {
+    use crate::service::session::{SESSION_PROVIDER_ACP, SESSION_PROVIDER_METADATA_KEY};
+
+    let stored = saved.map(|metadata| metadata.agent_type.as_str());
+    let provider = saved
+        .and_then(|metadata| metadata.custom_metadata.as_ref())
+        .and_then(|fields| fields.get(SESSION_PROVIDER_METADATA_KEY)?.as_str());
+    if provider == Some(SESSION_PROVIDER_ACP)
+        || [requested, live, stored]
+            .into_iter()
+            .flatten()
+            .any(crate::agentic::session_policy::is_acp_mode_id)
+    {
+        return None;
+    }
+    Some(
+        requested
+            .or(live)
+            .or(stored)
+            .unwrap_or("Standard")
+            .to_owned(),
+    )
+}
+
 pub(crate) struct CoreServiceAgentRuntime;
 
 impl CoreServiceAgentRuntime {
@@ -2312,6 +2342,36 @@ impl CoreServiceAgentRuntime {
         Self::resolve_session_workspace_paths(session_id)
             .await
             .map(|(_, storage_dir)| storage_dir)
+    }
+
+    /// IM supports the native scheduler only. Inspect the saved owner before
+    /// restoring a cold session, since native restore can normalize an unknown
+    /// external agent to Standard. None means the bot cannot drive this session.
+    #[cfg(feature = "remote-connect")]
+    pub(crate) async fn bot_dialog_agent(
+        session_id: &str,
+        requested: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let Some(coordinator) = get_global_coordinator() else {
+            return Ok(bot_agent_choice(requested, None, None));
+        };
+        let sessions = coordinator.get_session_manager();
+        let live = sessions.get_session(session_id);
+        let agent = live.as_ref().map(|session| session.agent_type.as_str());
+        // Older hosts could leave an ACP session open as Standard. Its ID
+        // just calls for rechecking ownership, it never decides eligibility.
+        if live.is_none() || session_id.starts_with("acp_") {
+            if let Some(path) = Self::resolve_session_storage_dir(session_id).await {
+                if let Some(saved) = sessions
+                    .load_session_metadata(&path, session_id)
+                    .await
+                    .map_err(|error| error.to_string())?
+                {
+                    return Ok(bot_agent_choice(requested, agent, Some(&saved)));
+                }
+            }
+        }
+        Ok(bot_agent_choice(requested, agent, None))
     }
 
     #[cfg(feature = "remote-connect")]
@@ -5387,6 +5447,34 @@ mod tests {
     }
 
     #[test]
+    fn bot_dialog_never_overrides_an_acp_owner_with_a_native_mode() {
+        use crate::service::session::{SessionMetadata, SESSION_PROVIDER_METADATA_KEY};
+        let mut saved = SessionMetadata::new(
+            "chat".into(),
+            "Chat".into(),
+            "acp:claude".into(),
+            "primary".into(),
+        );
+        assert_eq!(bot_agent_choice(Some("Standard"), None, Some(&saved)), None);
+        assert_eq!(bot_agent_choice(None, Some("acp:codex"), None), None);
+        assert_eq!(
+            bot_agent_choice(Some("acp:agy"), Some("Standard"), None),
+            None
+        );
+        saved.agent_type = "Standard".into();
+        saved.custom_metadata = Some(serde_json::json!({SESSION_PROVIDER_METADATA_KEY:"acp"}));
+        assert_eq!(bot_agent_choice(None, Some("Standard"), Some(&saved)), None);
+        assert_eq!(
+            bot_agent_choice(None, Some("Claw"), None).as_deref(),
+            Some("Claw")
+        );
+        assert_eq!(
+            bot_agent_choice(Some("Ultimate"), Some("Claw"), None).as_deref(),
+            Some("Ultimate")
+        );
+    }
+
+    #[test]
     fn remote_and_bot_submissions_share_the_user_message_policy() {
         // Mobile `send_message` and IM bots enter through this host; the mid-turn
         // rule must be the one the desktop composer uses, not a second copy.
@@ -5544,18 +5632,20 @@ mod tests {
 
     #[test]
     fn transcript_view_projects_the_same_turn_mobile_history_reads() {
-        let turn = remote_history_test_turn(
+        let mut turn = remote_history_test_turn(
             TurnStatus::Completed,
             Some(serde_json::json!({
                 "original_text": "original question",
                 "images": [{"name": "shot.png", "image_path": "/tmp/shot.png"}]
             })),
         );
+        turn.agent_type = Some("acp:codex".into());
         let messages = remote_chat_messages_from_turns(&[turn.clone()], &no_host_image_pixels);
         let view = crate::session_transcript_view_from_turns("s", &[turn], None, false);
         assert_eq!(view.mode, "full");
         let projected = &view.turns[0];
         assert!(projected.settled);
+        assert_eq!(projected.agent_type.as_deref(), Some("acp:codex"));
         assert_eq!(projected.user.text, messages[0].content);
         // The view keeps the recorded attachment instead of a mobile thumbnail.
         assert_eq!(
@@ -5884,6 +5974,7 @@ mod tests {
         let view = crate::session_transcript_view_from_turns("s", &[legacy], None, false);
         let turn = &view.turns[0];
         assert!(!turn.settled);
+        assert!(turn.agent_type.is_none());
         assert_eq!(turn.status, "active");
         assert_eq!(turn.turn_index, 3);
         assert!(view.cursor.is_none());

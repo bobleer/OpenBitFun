@@ -3633,24 +3633,6 @@ async fn submit_question_answers(
 
 // ── Free-form chat handling ───────────────────────────────────────
 
-/// Look up the agent type a session was created with (e.g. "Claw", "Standard",
-/// "Standard").  Returns `None` if the coordinator is unavailable or the
-/// session is not currently hot in memory; in that case `send_message` will
-/// lazily restore the session from disk and `resolve_agent_type` falls back
-/// to the safe default ("Standard"), so chat keeps working.
-async fn resolve_session_agent_type(session_id: &str) -> Option<String> {
-    use crate::agentic::coordination::get_global_coordinator;
-    use crate::service_agent_runtime::CoreServiceAgentRuntime;
-
-    let coordinator = get_global_coordinator()?;
-    let runtime = CoreServiceAgentRuntime::agent_runtime(coordinator).ok()?;
-    runtime
-        .resolve_session_agent_type(session_id)
-        .await
-        .ok()
-        .flatten()
-}
-
 async fn handle_chat(
     state: &mut BotChatState,
     message: &str,
@@ -3776,19 +3758,24 @@ async fn handle_chat(
         }
         let turn_id = format!("turn_{}", uuid::Uuid::new_v4());
 
-        // Pick the agent type from the actual session — NOT a hardcoded
-        // "Standard" — otherwise every chat message goes through the Code
-        // (`agentic`) agent regardless of what kind of session was created.
-        // Concretely: the IM pairing bootstrap creates a `Claw` session for
-        // assistant mode, but the old hardcoded value caused all subsequent
-        // messages to be re-routed to the Code agent and the assistant flow
-        // was effectively bypassed.  We mirror the agent type the session was
-        // actually created with, falling back to "Standard" only if the session
-        // is missing in memory (e.g. needs lazy restore — `send_message` will
-        // also normalize via `resolve_agent_type`).
-        let agent_type = resolve_session_agent_type(&session_id)
+        let agent_type =
+            match crate::service_agent_runtime::CoreServiceAgentRuntime::bot_dialog_agent(
+                &session_id,
+                None,
+            )
             .await
-            .unwrap_or_else(|| "Standard".to_string());
+            {
+                Ok(Some(agent)) => agent,
+                Ok(None) => {
+                    return result_from_menu(state, MenuView::plain(s.acp_chat_unsupported))
+                }
+                Err(error) => {
+                    return result_from_menu(
+                        state,
+                        MenuView::plain(format!("{}{error}", s.send_failed_prefix)),
+                    )
+                }
+            };
 
         // Intentionally do NOT send a "Processing..." / "Queued" interstitial
         // message with a Cancel-task menu. The session manager queues new user
@@ -4154,16 +4141,20 @@ pub async fn run_bot_channel_turn(
         request.turn_id.trim().to_string()
     };
 
-    let agent_type = match request
+    let requested = request
         .agent_type
         .as_deref()
         .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        Some(explicit) => explicit.to_string(),
-        None => resolve_session_agent_type(&session_id)
-            .await
-            .unwrap_or_else(|| "Standard".to_string()),
+        .filter(|value| !value.is_empty());
+    let Some(agent_type) = crate::service_agent_runtime::CoreServiceAgentRuntime::bot_dialog_agent(
+        &session_id,
+        requested,
+    )
+    .await?
+    else {
+        return Err(strings_for(current_bot_language().await)
+            .acp_chat_unsupported
+            .into());
     };
     let mut image_contexts = Vec::with_capacity(request.image_contexts.len());
     for raw in request.image_contexts {
