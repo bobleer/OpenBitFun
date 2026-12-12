@@ -14,10 +14,11 @@
 </p>
 
 <p>
-  <a href="https://github.com/openBitFun/OpenBitFun/releases"><img src="https://img.shields.io/github/v/release/openBitFun/OpenBitFun?include_prereleases&style=flat-square&label=Release&color=111827" alt="Release" /></a>
-  <a href="https://github.com/openBitFun/OpenBitFun/stargazers"><img src="https://img.shields.io/github/stars/openBitFun/OpenBitFun?style=flat-square&label=Stars&color=111827" alt="Stars" /></a>
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-111827?style=flat-square" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/Desktop%20%C2%B7%20Mobile%20%C2%B7%20Web%20%C2%B7%20CLI-2563eb?style=flat-square" alt="Multi-platform" />
+  <a href="https://github.com/openBitFun/OpenBitFun/releases"><img src="https://img.shields.io/github/v/release/openBitFun/OpenBitFun?include_prereleases&style=flat-square&logo=github&logoColor=white&label=Release&labelColor=273244&color=0EA5E9" alt="Release" /></a>
+  <a href="https://openbitfun.com/"><img src="https://img.shields.io/badge/Website-openbitfun.com-8B5CF6?style=flat-square&labelColor=273244" alt="Website" /></a>
+  <a href="./docs/architecture/nsh-frontend.md"><img src="https://img.shields.io/badge/Rust-NSH%20Native-F97316?style=flat-square&logo=rust&logoColor=white&labelColor=273244" alt="Rust & NSH Native" /></a>
+  <a href="https://openbitfun.com/download"><img src="https://img.shields.io/badge/Platforms-Desktop%20%C2%B7%20Mobile%20%C2%B7%20Web%20%C2%B7%20CLI-06B6D4?style=flat-square&labelColor=273244" alt="Platforms" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-10B981?style=flat-square&labelColor=273244" alt="MIT License" /></a>
 </p>
 
 <p>
@@ -37,18 +38,6 @@
 </div>
 
 ---
-
-<div align="center">
-  <video src="https://github.com/user-attachments/assets/ff1780fa-d248-40f1-9582-82e0de3d2f46" controls width="820"></video>
-</div>
-
-<p align="center">
-  <img src="./png/openbitfun-desktop.png" alt="OpenBitFun のデスクトップホーム画面" width="49%" />
-  <img src="./png/openbitfun-desktop-session.png" alt="OpenBitFun のマルチエージェントセッション" width="49%" />
-  <br />
-  <img src="./png/openbitfun-desktop-settings.png" alt="OpenBitFun の設定画面" width="49%" />
-  <img src="./png/openbitfun-desktop-task-board.png" alt="OpenBitFun のタスクボード" width="49%" />
-</p>
 
 ## 新しくなった 2.0
 
@@ -72,6 +61,20 @@
 </table>
 
 <sub>1.x のセッション・ワークスペース・設定はそのまま引き継げます。リモート操作には両端で 2.0 が必要です。</sub>
+
+<br />
+
+<div align="center">
+  <video src="https://github.com/user-attachments/assets/ff1780fa-d248-40f1-9582-82e0de3d2f46" controls width="820"></video>
+</div>
+
+<p align="center">
+  <img src="./png/openbitfun-desktop.png" alt="OpenBitFun のデスクトップホーム画面" width="49%" />
+  <img src="./png/openbitfun-desktop-session.png" alt="OpenBitFun のマルチエージェントセッション" width="49%" />
+  <br />
+  <img src="./png/openbitfun-desktop-settings.png" alt="OpenBitFun の設定画面" width="49%" />
+  <img src="./png/openbitfun-desktop-task-board.png" alt="OpenBitFun のタスクボード" width="49%" />
+</p>
 
 ## タブを切り替えるように、PC を切り替える
 
