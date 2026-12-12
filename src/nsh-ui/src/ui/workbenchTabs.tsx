@@ -1,18 +1,24 @@
 import { computed, effect, Scroll, signal, untracked, View, type Point, type ScrollRef, type Size } from "nsh";
 import { sizeToken, UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearance";
-import { DocumentTabs, type DocumentTabFrame } from "../../../../design-system/packages/nsh-ui/src/navigation";
+import { DocumentTabs } from "../../../../design-system/packages/nsh-ui/src/navigation";
 import { accountStatus } from "../homeStore";
 import { tr, type MessageKey } from "../i18n";
 import {
   activeScene, activeSession, activeSessionDevice, activeSessionId, activeWorkspaceId, closeSessionView,
   libraryTab, navigateScene, selectSession, type LibraryTab, type SceneId,
 } from "../state";
-import { componentAppearance, palette, radii, space } from "../theme";
+import { componentAppearance, componentChromeAppearance, palette, radii, space } from "../theme";
 import { workbenchTabs as tabs, type WorkbenchTarget } from "../workbenchTabStore";
 import { Icon, type IconName } from "./icons";
 import { motionReduced } from "./motion";
 import { ContextMenuOverlay, type DropdownMenuItem } from "./overlays";
 import { IconButton } from "./primitives";
+import {
+  computeClampedScrollX,
+  computeRevealScrollX,
+  computeWorkbenchTabMetrics,
+  computeWorkbenchTabSpan,
+} from "./workbenchTabLayout";
 
 const sceneLabels: Partial<Record<SceneId, MessageKey>> = {
   overview: "nav.overview",
@@ -187,78 +193,151 @@ export function WorkbenchTabs(props: { onNewSession?: () => void } = {}) {
   const menuTab = computed(() => tabs().find(tab => tab.id === menu()?.id));
   const stripWidth = signal(0);
   const viewport = signal<Size>({ width: 0, height: 0 });
-  const contentWidth = signal(0);
   const scrollOffset = signal(0);
+  const scrollRef = signal<ScrollRef | null>(null);
   const newTabWidth = () => (props.onNewSession ? 26 + space.xs : 0);
   // Measure available width from the outer strip (excluding `+`) so showing inline
   // scroll buttons never causes oscillation when the window widens back past overflow.
   const availableScrollWidth = computed(() => Math.max(0, stripWidth() - newTabWidth()));
-  const overflows = computed(() => availableScrollWidth() > 0 && contentWidth() > availableScrollWidth() + 1);
-  const scrollLimit = computed(() => (overflows() ? Math.max(0, contentWidth() - viewport().width) : 0));
-  const scrollPosition = computed(() => Math.max(0, Math.min(scrollOffset(), scrollLimit())));
-  const arrowSize = computed(() => Math.min(sizeToken("control.tabGroup.itemHeightSm", componentAppearance()),
-    viewport().height || sizeToken("control.tabGroup.itemHeightSm", componentAppearance()),
-    availableScrollWidth() > 0 ? availableScrollWidth() / 3 : sizeToken("control.tabGroup.itemHeightSm", componentAppearance())));
-  let scrollRef: ScrollRef | null = null;
+  const tabHeight = computed(() => sizeToken("control.tabGroup.itemHeightSm", componentAppearance()));
+  const dividerStride = computed(() =>
+    sizeToken("border.width.default", componentAppearance()) + sizeToken("space.1", componentAppearance()),
+  );
+  const metrics = computed(() => computeWorkbenchTabMetrics({
+    count: tabs().length,
+    availableWidth: availableScrollWidth(),
+    tabHeight: tabHeight(),
+    dividerStride: dividerStride(),
+    contentPaddingX: space.xs,
+  }));
+  const overflows = computed(() => metrics().overflows);
+  const contentWidth = computed(() => metrics().contentWidth);
+  const scrollLimit = computed(() => {
+    if (!overflows()) return 0;
+    const viewWidth = viewport().width;
+    if (viewWidth <= 0) return 0;
+    return Math.max(0, contentWidth() - viewWidth);
+  });
+  const scrollPosition = computed(() => computeClampedScrollX(scrollOffset(), scrollLimit()));
+  const arrowSize = computed(() => Math.min(
+    tabHeight(),
+    viewport().height || tabHeight(),
+    availableScrollWidth() > 0 ? availableScrollWidth() / 3 : tabHeight(),
+  ));
+  const syncScrollTo = (x: number, animated = false) => {
+    const node = scrollRef();
+    if (!node) return;
+    node.scrollTo({ x, animated });
+    if (!animated) {
+      // Native macOS NSScrollView does not auto-clamp bounds.origin.x or emit
+      // onScroll when the viewport widens back past contentWidth, so keep local
+      // offset synchronized with explicit non-animated scrollTo commands.
+      scrollOffset.set(x);
+    }
+  };
   const scrollByPage = (direction: number) => {
     const step = Math.max(arrowSize(), viewport().width - arrowSize());
-    const x = Math.max(0, Math.min(scrollLimit(), scrollPosition() + direction * step));
-    scrollRef?.scrollTo({ x, animated: !motionReduced() });
+    const x = computeClampedScrollX(scrollPosition() + direction * step, scrollLimit());
+    syncScrollTo(x, !motionReduced());
   };
   const scrollButton = (side: "left" | "right") => {
     const left = side === "left";
     const label = () => tr(left ? "workbench.scrollLeft" : "workbench.scrollRight");
-    return <If when={overflows() && arrowSize() > 0 && (left ? scrollPosition() : scrollLimit() - scrollPosition()) > 1}>
+    const iconSize = () => Math.min(space.lg, Math.max(10, Math.round(arrowSize() * 0.55)));
+    return <If when={overflows() && arrowSize() >= 18 && (left ? scrollPosition() : scrollLimit() - scrollPosition()) > 1}>
       <IconButton icon={left ? "chevron-left" : "chevron-right"} boxSize={arrowSize()} shape="circle"
-        iconSize={space.lg} iconColor={palette().text}
+        iconSize={iconSize()} iconColor={palette().text}
         style={{ flexShrink: 0, backgroundColor: palette().surfaceTertiary }}
         testID={`workbench-scroll-${side}`} accessibilityLabel={label()} tooltip={label()}
         onPress={() => scrollByPage(left ? -1 : 1)} />
     </If>;
   };
-  const frames = signal<Record<string, DocumentTabFrame>>({});
-  const recordFrame = (id: string, frame: DocumentTabFrame) => {
-    const old = frames()[id];
-    if (old && old.x === frame.x && old.y === frame.y && old.width === frame.width && old.height === frame.height) return;
-    frames.update(current => ({ ...current, [id]: frame }));
-  };
   const activeTabId = () => currentTarget()?.id ?? "";
 
-  // Auto-scroll the active tab into view when switched, opened, or when the
-  // viewport narrows — without fighting manual horizontal scrolling.
-  let lastAutoScrollKey = "";
-  let lastAutoScrollViewport = 0;
-  let lastAutoScrollTab = "";
+  // Synchronize the native Scroll offset whenever the scrollable range shrinks
+  // (pane widens, tabs close, or overflow ends). Prevents macOS AppKit Scroll
+  // from staying stranded at a stale non-zero offset after widening back.
+  let prevLimit = 0;
+  let pendingZeroSync = false;
   effect(() => {
+    const node = scrollRef();
+    const limit = scrollLimit();
+    const current = scrollOffset();
+    const viewWidth = viewport().width;
+    const totalWidth = contentWidth();
+    if (!node) return;
+    untracked(() => {
+      if (limit <= 0) {
+        if (current > 0.5 || prevLimit > 0 || pendingZeroSync) {
+          syncScrollTo(0, false);
+          pendingZeroSync = viewWidth > 0 && viewWidth < totalWidth - 1;
+        }
+        prevLimit = 0;
+        return;
+      }
+      pendingZeroSync = false;
+      prevLimit = limit;
+      if (current > limit + 0.5) {
+        syncScrollTo(limit, false);
+      }
+    });
+  });
+
+  // Auto-scroll the active tab into view when switched, entering overflow, or
+  // when the viewport narrows — without fighting manual horizontal scrolling
+  // or pushing the active tab's leading edge out of view on very narrow panes.
+  let lastRevealKey = "";
+  let lastRevealViewport = 0;
+  let lastRevealTab = "";
+  let lastRevealIndex = -1;
+  effect(() => {
+    const node = scrollRef();
     const id = activeTabId();
-    const frame = id ? frames()[id] : undefined;
+    const list = tabs();
+    const activeIndex = id ? list.findIndex(tab => tab.id === id) : -1;
     const viewWidth = viewport().width;
     const limit = scrollLimit();
-    if (!id || !frame || viewWidth <= 0 || limit <= 0 || !scrollRef) return;
-    const key = `${id}|${Math.round(frame.x)}:${Math.round(frame.width)}|${Math.round(viewWidth)}`;
-    const tabChanged = id !== lastAutoScrollTab;
-    const viewportShrank = lastAutoScrollViewport > 0 && viewWidth < lastAutoScrollViewport - 1;
-    if (key === lastAutoScrollKey) return;
-    if (!tabChanged && !viewportShrank && lastAutoScrollTab === id) {
-      lastAutoScrollKey = key;
-      lastAutoScrollViewport = viewWidth;
+    const tabWidth = metrics().tabWidth;
+    if (!node || !id || activeIndex < 0 || viewWidth <= 0 || limit <= 0) {
+      if (limit <= 0) {
+        lastRevealKey = "";
+        lastRevealViewport = viewWidth;
+        lastRevealTab = "";
+        lastRevealIndex = -1;
+      }
       return;
     }
-    lastAutoScrollKey = key;
-    lastAutoScrollViewport = viewWidth;
-    lastAutoScrollTab = id;
+    const key = `${id}|${activeIndex}|${tabWidth}|${Math.round(viewWidth)}`;
+    const tabChanged = id !== lastRevealTab;
+    const indexChanged = activeIndex !== lastRevealIndex;
+    const viewportShrank = lastRevealViewport > 0 && viewWidth < lastRevealViewport - 1;
+    if (key === lastRevealKey) return;
+    if (!tabChanged && !indexChanged && !viewportShrank && lastRevealTab === id) {
+      lastRevealKey = key;
+      lastRevealViewport = viewWidth;
+      return;
+    }
+    lastRevealKey = key;
+    lastRevealViewport = viewWidth;
+    lastRevealTab = id;
+    lastRevealIndex = activeIndex;
     untracked(() => {
+      const span = computeWorkbenchTabSpan({
+        index: activeIndex,
+        tabWidth,
+        dividerStride: dividerStride(),
+        contentPaddingX: space.xs,
+      });
       const currentX = scrollPosition();
-      const leftEdge = frame.x;
-      const rightEdge = frame.x + frame.width + space.xs * 2;
-      let targetX: number | null = null;
-      if (leftEdge < currentX) {
-        targetX = Math.max(0, leftEdge);
-      } else if (rightEdge > currentX + viewWidth) {
-        targetX = Math.min(limit, rightEdge - viewWidth);
-      }
-      if (targetX !== null && Math.abs(targetX - currentX) > 1) {
-        scrollRef?.scrollTo({ x: targetX, animated: false });
+      const targetX = computeRevealScrollX({
+        revealLeft: span.revealLeft,
+        revealRight: span.revealRight,
+        viewportWidth: viewWidth,
+        currentX,
+        maxScrollX: limit,
+      });
+      if (Math.abs(targetX - currentX) > 1) {
+        syncScrollTo(targetX, false);
       }
     });
   });
@@ -267,8 +346,8 @@ export function WorkbenchTabs(props: { onNewSession?: () => void } = {}) {
     <View
       testID="workbench-tabs"
       onLayout={event => {
-        const w = event.bounds.size.width;
-        if (w > 0 && Math.abs(w - stripWidth()) > 1) stripWidth.set(w);
+        const w = Math.floor(event.bounds.size.width);
+        if (w > 0 && w !== untracked(stripWidth)) stripWidth.set(w);
       }}
       style={{
         position: "relative",
@@ -282,27 +361,33 @@ export function WorkbenchTabs(props: { onNewSession?: () => void } = {}) {
     >
       {scrollButton("left")}
       <Scroll testID="workbench-tab-scroll" horizontal smoothWheel scrollbar={false}
-        ref={node => { scrollRef = node; }}
-        onLayout={event => viewport.set(event.bounds.size)}
-        onScroll={event => scrollOffset.set(event.offset.x)}
+        ref={node => { scrollRef.set(node); }}
+        onLayout={event => {
+          const next = event.bounds.size;
+          const prev = untracked(viewport);
+          if (Math.abs(next.width - prev.width) > 0.5 || Math.abs(next.height - prev.height) > 0.5) {
+            viewport.set(next);
+          }
+        }}
+        onScroll={event => scrollOffset.set(Math.max(0, event.offset.x))}
         style={{ minWidth: 0, flexShrink: 1, alignSelf: "stretch" }}
         contentStyle={{ flexDirection: "row", alignItems: "center" }}>
-        <View onLayout={event => contentWidth.set(event.bounds.size.width)}
-          style={{ flexDirection: "row", flexShrink: 0, paddingHorizontal: space.xs }}>
+        <View style={{ flexDirection: "row", flexShrink: 0, paddingHorizontal: space.xs }}>
           <DocumentTabs label={tr("workbench.tabs")}
+            tabWidth={metrics().tabWidth}
+            activeAppearance={componentChromeAppearance()}
             items={tabs().map(target => {
               const active = target.id === currentTarget()?.id;
               return {
                 id: target.id,
                 label: titleOf(target),
                 labelTestID: target.scene === "sessions" && active ? "session-title" : undefined,
-                leading: <Icon name={iconOf(target)} size={13} color={active ? palette().text : palette().textMuted} />,
-                trailing: target.pinned ? <Icon name="pin" size={11} color={palette().textMuted} /> : undefined,
+                leading: <Icon name={iconOf(target)} size={13} color={active ? palette().chromeText : palette().textMuted} />,
+                trailing: target.pinned ? <Icon name="pin" size={11} color={active ? palette().chromeTextMuted : palette().textMuted} /> : undefined,
                 closeLabel: tr("workbench.closeTab", { title: titleOf(target) }),
               };
             })}
             activeId={currentTarget()?.id ?? null}
-            onTabLayout={recordFrame}
             onSelect={id => {
               const target = tabs().find(tab => tab.id === id);
               if (target && currentTarget()?.id !== id) activate(target);

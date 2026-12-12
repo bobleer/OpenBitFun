@@ -45,8 +45,17 @@ export function ChatComposer(props: {
         focusShadow: palette().shadowComposerFocus,
         borderless: true,
       }}
+      bodyStyle={!props.compact ? {
+        minHeight: 112,
+        paddingTop: space.lg,
+        paddingBottom: space.md,
+        paddingHorizontal: space.lg,
+        rowGap: space.md,
+        columnGap: space.sm,
+      } : undefined}
+      editorStyle={!props.compact ? { minHeight: 42 } : undefined}
       style={[paintTransition(MOTION_DURATION.fast),
-        { borderRadius: radii.xl + space.xs },
+        { borderRadius: radii.xl + space.sm },
         props.contextBar != null ? { minHeight: chatComposerMetrics.expandedHeight - space.md } : undefined,
         glass ? {
           ...phoneGlassStyle,

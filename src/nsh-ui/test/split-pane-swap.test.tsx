@@ -392,7 +392,7 @@ test("agent tool cards open their child in the right pane on the parent's device
   });
   await app.press("secondary-permission-mode-pill");
   await app.press("permission-mode-auto");
-  await app.waitFor(`${SECONDARY} >> id:permission-mode-icon-sparkles`);
+  await app.waitFor(`${SECONDARY} >> id:permission-mode-icon-shield-check`);
   expect(app.shows(`${PRIMARY} >> id:permission-mode-icon-shield`)).toBe(true);
   expect(host.fleetCalls.find(c => c.command === "update_session_permission_mode")).toMatchObject({
     target: "owner", args: { request: { sessionId: "child-one", includeInternal: true, mode: "auto" } },
@@ -411,7 +411,7 @@ test("agent tool cards open their child in the right pane on the parent's device
   await app.press("label:subagent-card-followup");
   await app.waitFor(`${SECONDARY} >> text:Spawned child transcript`);
   await app.waitFor("label:secondary-agent-picker >> text:GeneralPurpose");
-  await app.waitFor(`${SECONDARY} >> id:permission-mode-icon-sparkles`);
+  await app.waitFor(`${SECONDARY} >> id:permission-mode-icon-shield-check`);
   await app.waitFor(`${SECONDARY} >> label:copy-answer-child-turn`);
   expect(app.shows(`${SECONDARY} >> id:message-actions-child-turn`)).toBe(false);
   expect(app.shows(`${SECONDARY} >> label:fork-turn-child-turn`)).toBe(false);

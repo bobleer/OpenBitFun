@@ -396,19 +396,15 @@ test("desktop workbench tabs keep their width and centered content as close butt
   const homeIcon = app.layout(`${home}-leading`)!;
   const homeLabel = `${home} >> text:Home`;
   const homeTitle = app.layout(homeLabel)!;
-  expect(Math.abs((homeTitle.x + homeTitle.width / 2) - (homeTab.x + homeTab.width / 2)))
+  expect(Math.abs((homeIcon.x + homeTitle.x + homeTitle.width) / 2 - (homeTab.x + homeTab.width / 2)))
     .toBeLessThanOrEqual(1);
-  expect(homeIcon.x).toBeGreaterThan(homeTab.x);
+  expect(homeIcon.x).toBeGreaterThan(homeTab.x + 12);
   expect(homeIcon.x + homeIcon.width).toBeLessThan(homeTitle.x);
+  expect(homeTitle.x - (homeIcon.x + homeIcon.width)).toBeLessThanOrEqual(10);
   await app.hover(home);
   const close = app.layout(`${home}-close`)!;
   expect(close.x).toBeGreaterThan(homeTitle.x + homeTitle.width);
   expect(close.x + close.width).toBeLessThan(homeTab.x + homeTab.width);
-  expect(homeIcon.width).toBe(close.width);
-  expect(homeIcon.height).toBe(close.height);
-  expect(homeIcon.y).toBe(close.y);
-  expect(Math.abs((homeIcon.x - homeTab.x) - ((homeTab.x + homeTab.width) - (close.x + close.width))))
-    .toBeLessThanOrEqual(1);
   expect(app.viewStyle(`${home}-close`)?.effectiveOpacity).toBe(1);
   expect(app.layout(`${home}-leading`)).toEqual(homeIcon);
   expect(app.layout(homeLabel)).toEqual(homeTitle);
@@ -428,7 +424,7 @@ test("desktop workbench tabs keep their width and centered content as close butt
   expect(tabFrames().map(frame => frame?.width)).toEqual(frames.map(frame => frame?.width));
 });
 
-test("desktop workbench tabs auto-scroll the active tab into view and place scroll buttons outside the tab strip without overlap", async () => {
+test("desktop workbench tabs compress before overflowing, auto-scroll the active tab, and recover cleanly when widened back", async () => {
   const backend = createBackend();
   const app = await open("./fixtures/windowsCaptionApp.tsx", {
     platform: "windows", width: 1440, height: 900, reducedMotion: true, host: { handlers: backend.handlers },
@@ -436,9 +432,12 @@ test("desktop workbench tabs auto-scroll the active tab into view and place scro
   const strip = "id:workbench-tab-scroll";
   const left = "id:workbench-scroll-left";
   const right = "id:workbench-scroll-right";
+  const plus = "id:workbench-new-tab";
   const first = "id:workbench-session-/session-1";
   const second = "id:workbench-session-/session-2";
+  const home = "id:workbench-scene-overview";
   const board = "id:workbench-scene-task-board";
+  const library = "id:workbench-library-agents";
   await openSession(app, "NSH skeleton");
   await openSession(app, "Terminal migration");
   await app.press("nav-overview");
@@ -446,19 +445,33 @@ test("desktop workbench tabs auto-scroll the active tab into view and place scro
   await app.waitFor(board);
   expect(app.shows(left)).toBe(false);
   expect(app.shows(right)).toBe(false);
+  const fullWidth = app.layout(board)!.width;
 
-  // Narrowing auto-scrolls the active tab (Task board) into view and exposes non-overlapping scroll controls without requiring hover.
+  // Moderate narrowing compresses all 4 tabs evenly instead of immediately clipping them into scroll mode.
   await app.setViewport(1000, 900);
+  await app.waitUntil(() => (app.layout(board)?.width ?? fullWidth) < fullWidth);
+  const compressed = [first, second, home, board].map(id => app.layout(id)!);
+  expect(compressed.every(frame => frame.width === compressed[0]!.width && frame.width < fullWidth)).toBe(true);
+  expect(compressed.every(frame => !frame.clipped)).toBe(true);
+  expect(app.shows(left)).toBe(false);
+  expect(app.shows(right)).toBe(false);
+
+  // Adding a 5th tab exceeds the readable compression floor, auto-scrolls the active tab into view,
+  // and places scroll buttons cleanly outside the tab scroll viewport without overlap.
+  await app.press("global-search-trigger");
+  await app.type("global-search-input", ">agents");
+  await app.press("id:global-search-item-command:agents");
+  await app.waitFor(library);
   await app.waitFor(left);
   expect(app.shows(right)).toBe(false);
-  expect(app.layout(board)?.clipped).toBe(false);
+  expect(app.layout(library)?.clipped).toBe(false);
   const tabViewport = app.layout(strip)!;
-  const tab = app.layout(board)!;
+  const tab = app.layout(library)!;
   const leftButton = app.layout(left)!;
   expect(leftButton.y).toBe(tab.y);
   expect(leftButton.height).toBe(tab.height);
   expect(leftButton.width).toBe(tab.height);
-  expect(leftButton.height).toBeLessThan(tabViewport.height);
+  expect(leftButton.height).toBeLessThanOrEqual(tabViewport.height);
   expect(leftButton.x + leftButton.width).toBeLessThanOrEqual(tabViewport.x);
 
   // Scrolling left exposes earlier tabs and shows the right scroll button cleanly outside the scroll viewport.
@@ -469,24 +482,80 @@ test("desktop workbench tabs auto-scroll the active tab into view and place scro
   const rightButton = app.layout(right)!;
   expect(rightButton.x).toBeGreaterThanOrEqual(rightViewport.x + rightViewport.width);
   expect(app.layout(first)?.clipped).toBe(false);
-  expect(app.shows("id:workbench-new-tab")).toBe(true);
+  expect(app.shows(plus)).toBe(true);
 
   // Scrolling right brings the rightmost tab back into view.
   await app.press(right);
   await app.waitFor(right, { state: "gone" });
   expect(app.shows(left)).toBe(true);
-  expect(app.layout(board)?.clipped).toBe(false);
+  expect(app.layout(library)?.clipped).toBe(false);
 
-  // Widening back removes both overflow scroll buttons cleanly.
+  // Widening back removes both overflow scroll buttons and recovers the first tab cleanly to the leading edge.
   await app.setViewport(1440, 900);
   await app.waitFor(left, { state: "gone" });
   expect(app.shows(right)).toBe(false);
+  const wideStrip = app.layout(strip)!;
+  const wideFirst = app.layout(first)!;
+  const wideLast = app.layout(library)!;
+  const widePlus = app.layout(plus)!;
+  expect(wideFirst.clipped).toBe(false);
   expect(app.layout(second)?.clipped).toBe(false);
+  expect(wideLast.clipped).toBe(false);
+  expect(Math.abs((wideFirst.x - wideStrip.x) - space.xs)).toBeLessThanOrEqual(1);
+  expect(widePlus.x - (wideLast.x + wideLast.width)).toBeLessThanOrEqual(space.xs * 2 + 2);
 
   // Narrowing again keeps the active rightmost tab visible and shows left scroll affordance.
   await app.setViewport(1000, 900);
   await app.waitFor(left);
-  expect(app.layout(board)?.clipped).toBe(false);
+  expect(app.layout(library)?.clipped).toBe(false);
+});
+
+test("narrowing the conversation pane beside docked Files compresses two tabs cleanly and recovers after overflow", async () => {
+  const backend = createBackend();
+  const app = await open("./fixtures/windowsCaptionApp.tsx", {
+    platform: "macos", width: 1280, height: 900, reducedMotion: true, host: { handlers: backend.handlers },
+  });
+  const strip = "id:workbench-tab-scroll";
+  const left = "id:workbench-scroll-left";
+  const first = "id:workbench-session-/session-1";
+  const second = "id:workbench-session-/session-2";
+  const plus = "id:workbench-new-tab";
+
+  await openSession(app, "NSH skeleton");
+  await openSession(app, "Terminal migration");
+  await app.press(first);
+  await app.waitFor("Port the session list.");
+
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("id:session-panel-docked-pane");
+  await app.press("Files");
+  await app.drag("aux-split-handle-right", { x: -500, y: 0 });
+
+  // Two tabs compress evenly inside the narrow left conversation pane without clipping or scroll buttons.
+  const narrowFirst = app.layout(first)!;
+  const narrowSecond = app.layout(second)!;
+  expect(narrowFirst.clipped).toBe(false);
+  expect(narrowSecond.clipped).toBe(false);
+  expect(narrowFirst.width).toBe(narrowSecond.width);
+  expect(narrowFirst.width).toBeLessThan(150);
+  expect(app.shows(left)).toBe(false);
+
+  // Opening a 3rd session tab while narrow enters scroll mode cleanly; widening back recovers tab 1 completely.
+  await app.press(plus);
+  await app.waitFor(left);
+  expect(app.layout(first)?.clipped).toBe(true);
+
+  await app.drag("aux-split-handle-right", { x: 450, y: 0 });
+  await app.waitFor(left, { state: "gone" });
+
+  const recoveredStrip = app.layout(strip)!;
+  const recoveredFirst = app.layout(first)!;
+  const recoveredSecond = app.layout(second)!;
+  const recoveredPlus = app.layout(plus)!;
+  expect(recoveredFirst.clipped).toBe(false);
+  expect(recoveredSecond.clipped).toBe(false);
+  expect(Math.abs((recoveredFirst.x - recoveredStrip.x) - space.xs)).toBeLessThanOrEqual(1);
+  expect(recoveredPlus.x - (recoveredStrip.x + recoveredStrip.width)).toBeLessThanOrEqual(space.xs + 1);
 });
 
 for (const action of ["archive", "delete"] as const) {
@@ -695,6 +764,64 @@ test("Windows scene and sidebar follow the active appearance's surface colors", 
   await app.waitUntil(() => backend.calls.some(call => call.action === "set_config" &&
     (call.request as { path?: string; value?: string }).path === "appearance.selection" &&
     (call.request as { value?: string }).value === "system"));
+});
+
+test("workbench and AuxPane active tabs match the left sidebar chrome background across appearances", async () => {
+  const presets = [
+    "openbitfun-dark",
+    "openbitfun-light",
+    "openbitfun-monochrome",
+    "openbitfun-china-style",
+    "openbitfun-tokyo-night",
+  ] as const;
+
+  for (const id of presets) {
+    const backend = createBackend();
+    const expected = getAppearancePreset(id).palette;
+    const app = await open("./fixtures/windowsCaptionApp.tsx", {
+      platform: "windows",
+      width: 1600,
+      height: 900,
+      reducedMotion: true,
+      storage: {
+        "openbitfun.nsh.appearance-id.v1": id,
+        "openbitfun.nsh.shell-layout.v1": JSON.stringify({ auxPaneWidth: 680 }),
+      },
+      host: { handlers: backend.handlers },
+    });
+    const first = "id:workbench-session-/session-1";
+    const second = "id:workbench-session-/session-2";
+    await openSession(app, "NSH skeleton");
+    await openSession(app, "Terminal migration");
+    await app.waitFor(second);
+
+    await app.press("id:session-tools-toggle");
+    await app.waitFor("id:aux-pane-header");
+    await app.waitFor("id:aux-tab-selection-capsule");
+
+    const sidebarBg = expected.chromeBg + "ff";
+    await app.waitUntil(() => app.viewStyle("id:docked-sidebar")?.backgroundColor === sidebarBg);
+    expect(app.viewStyle(`${second}-surface`)?.backgroundColor).toBe(sidebarBg);
+    expect(app.viewStyle(`${first}-surface`)?.backgroundColor ?? null).toBeNull();
+    expect(app.viewStyle("id:aux-tab-selection-capsule")?.backgroundColor).toBe(sidebarBg);
+
+    if (id === "openbitfun-monochrome") {
+      // Monochrome pairs a dark chrome pill with a light canvas; active tab text must stay light on the dark pill.
+      expect(app.spanStyle(`${second} >> text:Terminal migration`).color).toBe(expected.chromeText + "ff");
+      expect(app.spanStyle("label:aux-tab-files >> text:Files").color).toBe(expected.chromeText + "ff");
+    }
+
+    await app.press("aux-tab-git");
+    await app.waitFor("label:aux-tab-git >> text:Changes");
+    expect(app.viewStyle("id:aux-tab-selection-capsule")?.backgroundColor).toBe(sidebarBg);
+    if (id === "openbitfun-monochrome") {
+      expect(app.spanStyle("label:aux-tab-git >> text:Changes").color).toBe(expected.chromeText + "ff");
+    }
+
+    await app.press(first);
+    await app.waitUntil(() => app.viewStyle(`${first}-surface`)?.backgroundColor === sidebarBg);
+    expect(app.viewStyle(`${second}-surface`)?.backgroundColor ?? null).toBeNull();
+  }
 });
 
 test("macOS shares the window inset across the sidebar and canvas edges", async () => {

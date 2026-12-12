@@ -1362,12 +1362,12 @@ const PERMISSION_MODE_META: Record<
   auto: {
     labelKey: "settings.permissions.modeAuto",
     hintKey: "settings.permissions.modeAutoHint",
-    icon: "sparkles",
+    icon: "shield-check",
   },
   full_access: {
     labelKey: "perm.full",
     hintKey: "perm.fullBody",
-    icon: "zap",
+    icon: "shield-alert",
   },
 };
 

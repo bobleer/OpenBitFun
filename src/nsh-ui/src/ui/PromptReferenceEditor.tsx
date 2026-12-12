@@ -473,6 +473,7 @@ export function PromptReferenceEditor(props: {
     />
     <ContextMenuOverlay open={menuPosition() !== null} position={menuPosition()}
       items={menuPosition() ? editMenuItems() : []}
+      itemShape="pill"
       onClose={() => {
         menuPosition.set(null);
         ref?.focus();

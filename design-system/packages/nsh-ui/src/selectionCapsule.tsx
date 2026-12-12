@@ -23,6 +23,7 @@ export interface SelectionCapsuleProps {
   mode?: "pill" | "underline";
   compact?: boolean;
   instantMotion?: boolean;
+  testID?: string;
 }
 
 export function SelectionCapsule(props: SelectionCapsuleProps) {
@@ -109,6 +110,7 @@ export function SelectionCapsule(props: SelectionCapsuleProps) {
     <If when={displayedBox()}>
       {box => (
         <View
+          testID={props.testID}
           focusable={false}
           accessibilityElementsHidden
           style={[

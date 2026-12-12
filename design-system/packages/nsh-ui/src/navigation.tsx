@@ -1,7 +1,7 @@
 import { cleanup, computed, PanResponder, reduceMotion, signal, View, type JSX, type Point, type StyleProp, type TextStyle, type ViewProps, type ViewRef, type ViewStyle } from "nsh";
 import { ResizablePanel, ResizablePanelGroup, Tab, Tabs, Toolbar as NativeToolbar,
   ToolbarGroup as NativeToolbarGroup, ToolbarSeparator as NativeToolbarSeparator } from "nsh/base";
-import { focusPaint, sizeToken, space, TextLabel, token, useAppearance } from "./appearance";
+import { focusPaint, sizeToken, space, TextLabel, token, useAppearance, type UiAppearance } from "./appearance";
 import { NumberBadge, ScrollArea } from "./content";
 import { IconButton } from "./controls";
 
@@ -180,7 +180,7 @@ export function DocumentTabTrigger(props: Pick<ViewProps, "onPress" | "onLongPre
   </View>;
 }
 
-/** Workbench tabs align their leading icon with the opposite close button while keeping the label centered. */
+/** Workbench tabs keep their leading icon and label centered together while reserving symmetric clearance for the close button. */
 export function DocumentTabs(props: {
   label: string;
   items: readonly DocumentTab[];
@@ -190,13 +190,18 @@ export function DocumentTabs(props: {
   onContextMenu?: (id: string, position: Point) => void;
   onTabLayout?: (id: string, frame: DocumentTabFrame) => void;
   selectionIndicator?: TabSelectionIndicator;
+  activeAppearance?: UiAppearance;
   trailingAction?: JSX.Element;
+  tabWidth?: number;
 }) {
   const size = () => sizeToken("control.tabGroup.itemHeightSm");
+  const resolvedTabWidth = () => props.tabWidth ?? size() * 5;
   const inset = () => sizeToken("control.tabGroup.itemPaddingInlineSm");
   const actionSize = () => sizeToken("control.tabGroup.itemActionSize");
   const actionInset = () => sizeToken("control.tabGroup.itemActionInset");
+  const contentInset = () => Math.max(inset(), actionSize() + actionInset());
   const pillRadius = () => sizeToken("radius.pill");
+  const activeAppearance = () => props.activeAppearance ?? useAppearance();
   const hoveredId = signal<string | null>(null);
   const highlighted = (id: string) => props.activeId === id || hoveredId() === id;
   return <Tabs orientation="horizontal" accessibilityLabel={props.label} style={{
@@ -224,7 +229,7 @@ export function DocumentTabs(props: {
             backgroundColor: token("color.border.subtle"), opacity: showDivider() ? 1 : 0, pointerEvents: "none",
           }} />
         </If>
-        <View onMouseEnter={() => hoveredId.set(id)} onMouseLeave={clearHover}
+        <View testID={`${id}-surface`} onMouseEnter={() => hoveredId.set(id)} onMouseLeave={clearHover}
           onMouseUp={onMiddleClick(() => props.onClose(id))}
           onContextMenu={props.onContextMenu ? event => props.onContextMenu?.(id, event.pagePosition) : undefined}
           onLayout={props.selectionIndicator || props.onTabLayout ? event => {
@@ -237,9 +242,9 @@ export function DocumentTabs(props: {
           } : undefined}
           style={{
             position: "relative", flexDirection: "row", alignItems: "center",
-            width: size() * 5, height: size(),
+            width: resolvedTabWidth(), height: size(),
             borderRadius: pillRadius(), borderCurve: "continuous",
-            backgroundColor: active() && !capsuleReady() ? token("color.selection.surface") : "transparent",
+            backgroundColor: active() && !capsuleReady() ? token("color.surface.chrome", activeAppearance()) : "transparent",
             flexShrink: 0,
           }}
           hoverStyle={active() ? undefined : { backgroundColor: token("color.action.neutral.surface") }}>
@@ -250,22 +255,27 @@ export function DocumentTabs(props: {
             <View
               onLongPress={props.onContextMenu ? event => props.onContextMenu?.(id, event?.pagePosition ?? { x: 0, y: 0 }) : undefined}
               style={{ flex: 1, minWidth: 0, height: "100%",
-                paddingHorizontal: Math.max(inset(), actionSize() + actionInset() + space(1) / 2),
+                paddingHorizontal: contentInset(),
                 flexDirection: "row", alignItems: "center", justifyContent: "center", gap: sizeToken("control.tabGroup.itemGap") }}>
+              <If when={item().leading != null}>
+                <View testID={`${id}-leading`} style={{ flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
+                  {item().leading}
+                </View>
+              </If>
               <TextLabel testID={item().labelTestID} size={sizeToken("type.label.md.fontSize")}
                 tone={active() ? undefined : "secondary"} weight="500"
-                style={{ flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis", userSelect: "none" }}>
+                style={{
+                  color: active() ? token("color.content.primary", activeAppearance()) : token("color.content.secondary"),
+                  flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis", userSelect: "none",
+                }}>
                 {item().label}
               </TextLabel>
-              {item().trailing}
+              <If when={item().trailing != null}>
+                <View style={{ flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
+                  {item().trailing}
+                </View>
+              </If>
             </View>
-            <If when={item().leading != null}>
-              <View testID={`${id}-leading`} style={{
-                position: "absolute", top: (size() - actionSize()) / 2, left: actionInset(),
-                width: actionSize(), height: actionSize(),
-                alignItems: "center", justifyContent: "center", pointerEvents: "none",
-              }}>{item().leading}</View>
-            </If>
           </Tab>
           <View style={{
             position: "absolute", top: (size() - actionSize()) / 2, right: actionInset(),
@@ -276,6 +286,9 @@ export function DocumentTabs(props: {
           }}>
             <IconButton label={item().closeLabel} name="xmark"
               size={actionSize()} iconSize={sizeToken("control.tabGroup.itemIconSizeSm")} shape="circle"
+              iconColor={active() && props.activeAppearance ? token("color.content.secondary", props.activeAppearance) : undefined}
+              hoverStyle={active() && props.activeAppearance ? { backgroundColor: token("color.action.neutral.surfaceHover", props.activeAppearance) } : undefined}
+              activeStyle={active() && props.activeAppearance ? { backgroundColor: token("color.action.neutral.surfacePressed", props.activeAppearance) } : undefined}
               testID={`${id}-close`} onPress={() => props.onClose(id)} />
           </View>
         </View>
@@ -310,11 +323,13 @@ export function PillTabs(props: {
   compactInactive?: boolean;
   role?: "tablist";
   selectionIndicator?: TabSelectionIndicator;
+  activeAppearance?: UiAppearance;
   style?: StyleProp<ViewStyle>;
 }) {
   const pillHeight = () => props.size === "md" ? 34 : 26;
   const pillRadius = () => sizeToken("radius.pill");
   const labelSize = () => sizeToken(props.size === "md" ? "type.label.md.fontSize" : "type.label.sm.fontSize");
+  const activeAppearance = () => props.activeAppearance ?? useAppearance();
   return <View role={props.role ?? "tablist"} accessibilityLabel={props.label} style={[{
     position: "relative", flexDirection: "row", alignItems: "center",
     gap: space(1) / 2, flexShrink: 0,
@@ -347,7 +362,7 @@ export function PillTabs(props: {
           backgroundColor: active()
             ? capsuleReady()
               ? "transparent"
-              : token("color.selection.surface")
+              : token("color.surface.chrome", activeAppearance())
             : hovered()
               ? token("color.action.neutral.surface")
               : "transparent",
@@ -362,7 +377,10 @@ export function PillTabs(props: {
         <If when={showLabel()}>
           <TextLabel size={labelSize()} tone={active() ? undefined : "secondary"}
             weight="500"
-            style={{ numberOfLines: 1, textOverflow: "ellipsis", userSelect: "none" }}>
+            style={{
+              color: active() ? token("color.content.primary", activeAppearance()) : token("color.content.secondary"),
+              numberOfLines: 1, textOverflow: "ellipsis", userSelect: "none",
+            }}>
             {item().label}
           </TextLabel>
         </If>
