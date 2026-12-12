@@ -111,6 +111,46 @@ pub(super) fn schema(name: &str) -> Value {
     }
     json!({"type":"object","properties":p,"additionalProperties":false})
 }
+pub(super) fn output_schema(name: &str) -> Value {
+    if name.starts_with("read_") {
+        return json!({
+            "type": "object",
+            "properties": {
+                "topics": {"type":"array", "items":{"type":"string"}},
+                "sections": {"type":"object", "additionalProperties":{"type":"string"}}
+            },
+            "required": ["topics", "sections"]
+        });
+    }
+    // A write returns a staged review receipt. Each generator can also return
+    // its own identifiers and geometry, so keep the result open to those fields.
+    let mut properties = json!({"sceneId":{"type":"string"}});
+    let mut required = vec!["sceneId"];
+    if super::readonly(name) {
+        let list = json!({"type":"array", "items":{"type":"object"}});
+        match name {
+            "list_scenes" => properties["scenes"] = list,
+            "get_scene" => properties["elementCount"] = json!({"type":"integer"}),
+            "get_scene_content" | "search_scene_content" => properties["elements"] = list,
+            "get_diagram" => {
+                properties["diagrams"] = list;
+                properties["diagramId"] = json!({"type":"string"});
+            }
+            "list_slides" => properties["slides"] = list,
+            "check_scene_layout" => properties["layoutIssues"] = list,
+            "take_screenshot" => properties["mimeType"] = json!({"type":"string"}),
+            _ => {}
+        }
+    } else {
+        properties["reviewId"] = json!({"type":"string"});
+        properties["status"] = json!({"const":"pending_review"});
+        properties["layoutStatus"] = json!({"enum":["clear", "needs_revision"]});
+        properties["layoutIssues"] = json!({"type":"array", "items":{"type":"object"}});
+        required.extend(["reviewId", "status"]);
+    }
+    json!({"type":"object", "properties":properties, "required":required})
+}
+
 pub(super) fn guide(name: &str, input: &Value) -> Result<Value, String> {
     let topics=match name {
         "read_diagram_format"=>[("core","Read existing labels and IDs before modifying a diagram."),("diagrams","Use create_diagram with nodes, edges and direction RIGHT or DOWN. Use create_mermaid_diagram with mermaid for source notation."),("editing","Use get_diagram then replaceDiagramId with a full definition or unique find/replace edits. For small changes use edit_scene_content.")],

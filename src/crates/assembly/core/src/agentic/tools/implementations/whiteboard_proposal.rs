@@ -177,6 +177,13 @@ impl Tool for WhiteboardProposalTool {
     fn input_schema(&self) -> Value {
         proposal_schema()
     }
+    fn output_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {"proposal": proposal_schema()},
+            "required": ["proposal"]
+        })
+    }
     fn is_readonly(&self) -> bool {
         true
     }

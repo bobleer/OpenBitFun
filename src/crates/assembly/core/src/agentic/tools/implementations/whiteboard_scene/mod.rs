@@ -180,6 +180,9 @@ impl Tool for WhiteboardSceneTool {
     fn input_schema(&self) -> Value {
         schema::schema(self.0)
     }
+    fn output_schema(&self) -> Value {
+        schema::output_schema(self.0)
+    }
     fn is_readonly(&self) -> bool {
         readonly(self.0)
     }
