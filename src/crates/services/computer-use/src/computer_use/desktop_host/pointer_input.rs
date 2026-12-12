@@ -10,7 +10,7 @@
 
 #[cfg(target_os = "macos")]
 use super::macos;
-use super::{NativeComputerUseHost, PointerMap};
+use super::{InputReadiness, NativeComputerUseHost, PointerMap};
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 use log::debug;
 use openbitfun_agent_tools::computer_use_host::error::{OpenBitFunError, OpenBitFunResult};
@@ -20,6 +20,29 @@ use openbitfun_agent_tools::computer_use_host::AppSelector;
 use openbitfun_agent_tools::computer_use_host::ClickTarget;
 use openbitfun_agent_tools::computer_use_host::{ComputerUseHost, ComputerUseLastMutationKind};
 use std::time::Duration;
+
+/// Always release the keys that were pressed, including on cancellation or
+/// focus loss while the OS registers modifiers. Keep the first failure.
+fn send_chord(
+    modifiers: &[Key],
+    main: Key,
+    before_main: impl FnOnce() -> OpenBitFunResult<()>,
+    mut send: impl FnMut(Key, Direction) -> OpenBitFunResult<()>,
+) -> OpenBitFunResult<()> {
+    let mut pressed = 0;
+    let mut result = (|| {
+        for &key in modifiers {
+            send(key, Direction::Press)?;
+            pressed += 1;
+        }
+        before_main()?;
+        send(main, Direction::Click)
+    })();
+    for &key in modifiers[..pressed].iter().rev() {
+        result = result.and(send(key, Direction::Release));
+    }
+    result
+}
 
 impl NativeComputerUseHost {
     pub(super) fn ensure_input_automation_allowed() -> OpenBitFunResult<()> {
@@ -239,9 +262,36 @@ impl NativeComputerUseHost {
         })
     }
 
-    fn chord_includes_return_or_enter(keys: &[String]) -> bool {
-        keys.iter()
-            .any(|s| matches!(s.to_lowercase().as_str(), "return" | "enter" | "kp_enter"))
+    fn is_enter_key(key: &str) -> bool {
+        matches!(
+            key.to_ascii_lowercase().as_str(),
+            "return" | "enter" | "kp_enter" | "\n" | "\r"
+        )
+    }
+
+    fn guard_enter(&self) -> OpenBitFunResult<()> {
+        let scope = crate::computer_use::control_session::observation_scope()
+            .map_err(OpenBitFunError::tool)?;
+        let readiness = self.state_for_scope(&scope)?.take_enter_readiness();
+        match readiness {
+            InputReadiness::NeedsObservation => Err(OpenBitFunError::tool(
+                "[STALE_CAPTURE] Enter was not sent. Observe the authorized window with screenshot or describe_screen (text-only). Verify focus and whether the previous action already submitted. Do not repeat the click.",
+            )),
+            InputReadiness::Ready => Ok(()),
+            InputReadiness::AfterPrimaryClick => {
+                // Recheck live geometry without taking another screenshot. The
+                // provider still validates foreground ownership at dispatch.
+                self.observed_pointer_map(None, None, false)?;
+                crate::computer_use::control_session::validate_observation_scope(&scope)
+                    .map_err(OpenBitFunError::tool)
+            }
+        }
+    }
+
+    pub(super) fn record_native_click(&self, button: &str) {
+        if let Ok(mut state) = self.state.lock() {
+            state.transition_after_click(button.eq_ignore_ascii_case("left"));
+        }
     }
 }
 
@@ -249,6 +299,10 @@ impl NativeComputerUseHost {
     /// Perform a physical click at the current pointer without running [`ComputerUseHost::computer_use_guard_click_allowed`].
     /// Used after `mouse_move_global_f64` when coordinates came from AX or OCR (not from vision model image coords).
     async fn mouse_click_at_current_pointer(&self, button: &str) -> OpenBitFunResult<()> {
+        // A global press can move focus away from a field clicked earlier.
+        // This includes click_target and other authoritative click routes.
+        #[cfg(target_os = "macos")]
+        crate::computer_use::macos_input_focus::forget_web_text_focus();
         #[cfg(target_os = "linux")]
         if let Some(session) =
             crate::computer_use::linux_control::session().map_err(OpenBitFunError::tool)?
@@ -263,13 +317,13 @@ impl NativeComputerUseHost {
                 .button(code, false)
                 .await
                 .map_err(OpenBitFunError::tool)?;
-            ComputerUseHost::computer_use_after_click(self);
+            self.record_native_click(button);
             return Ok(());
         }
-        let button = button.to_string();
+        let name = button.to_string();
         crate::computer_use::control_session::spawn_blocking(move || {
             Self::run_enigo_job(|e| {
-                let b = Self::map_button(&button)?;
+                let b = Self::map_button(&name)?;
                 e.button(b, Direction::Click)
                     .map_err(|err| OpenBitFunError::tool(format!("click: {}", err)))
             })
@@ -287,7 +341,7 @@ impl NativeComputerUseHost {
             }
         }
 
-        ComputerUseHost::computer_use_after_click(self);
+        self.record_native_click(button);
         Ok(())
     }
 
@@ -718,9 +772,6 @@ impl NativeComputerUseHost {
     }
 
     pub(super) async fn mouse_click_impl(&self, button: &str) -> OpenBitFunResult<()> {
-        // A global press can move focus away from a field clicked earlier.
-        #[cfg(target_os = "macos")]
-        crate::computer_use::macos_input_focus::forget_web_text_focus();
         debug!("computer_use: mouse_click button={}", button);
         ComputerUseHost::computer_use_guard_click_allowed(self)?;
         self.mouse_click_at_current_pointer(button).await
@@ -977,22 +1028,19 @@ impl NativeComputerUseHost {
     }
 
     pub(super) async fn key_chord_impl(&self, keys: Vec<String>) -> OpenBitFunResult<()> {
-        if keys.is_empty() {
+        let Some((main, modifiers)) = keys.split_last() else {
             return Ok(());
+        };
+        if modifiers.iter().any(|key| Self::is_enter_key(key)) {
+            return Err(OpenBitFunError::tool(
+                "[INVALID_PARAMS] Return/Enter must be the final key of a single chord.",
+            ));
         }
         debug!("computer_use: key_chord keys={:?}", keys);
-        if Self::chord_includes_return_or_enter(&keys) {
-            // Phase 1 fix: Enter/Return commits whatever has focus (form
-            // submit, send-button, default action), so it is just as
-            // dangerous as a `click` and must clear the **same** guard chain
-            // as `click`. The previous `guard_verified_ui` only blocked
-            // `click_needs_fresh_screenshot`, so a user could fire Enter
-            // after a coarse full-display screenshot without ever taking
-            // the required fine screenshot. Routing through
-            // `computer_use_guard_click_allowed` makes the two paths
-            // consistent and prevents the model from "smuggling" a click
-            // through an Enter key.
-            Self::computer_use_guard_click_allowed(self)?;
+        if Self::is_enter_key(main) {
+            self.guard_enter()?;
+        } else if let Ok(mut state) = self.state.lock() {
+            state.forget_click_focus();
         }
         #[cfg(target_os = "linux")]
         if let Some(session) =
@@ -1010,57 +1058,41 @@ impl NativeComputerUseHost {
             );
             return Ok(());
         }
-        let keys_for_job = keys;
+        let mapped = keys
+            .iter()
+            .map(|key| Self::map_key(key))
+            .collect::<OpenBitFunResult<Vec<_>>>()?;
         crate::computer_use::control_session::spawn_blocking(move || {
             Self::run_enigo_job(|e| {
-                let mapped: Vec<Key> = keys_for_job
+                let (&main, modifiers) = mapped.split_last().expect("nonempty chord");
+                let has_modifier = modifiers
                     .iter()
-                    .map(|s| Self::map_key(s))
-                    .collect::<OpenBitFunResult<_>>()?;
-                let chord_has_modifier = keys_for_job.iter().any(|s| {
-                    matches!(
-                        s.to_lowercase().as_str(),
-                        "command"
-                            | "meta"
-                            | "super"
-                            | "win"
-                            | "control"
-                            | "ctrl"
-                            | "shift"
-                            | "alt"
-                            | "option"
-                    )
-                });
-                if mapped.len() == 1 {
-                    e.key(mapped[0], Direction::Click)
-                        .map_err(|err| OpenBitFunError::tool(format!("key: {}", err)))?;
-                } else {
-                    let mods = &mapped[..mapped.len() - 1];
-                    let last = *mapped.last().unwrap();
-                    for k in mods {
-                        e.key(*k, Direction::Press)
-                            .map_err(|err| OpenBitFunError::tool(format!("key press: {}", err)))?;
-                    }
-                    if chord_has_modifier {
-                        // Modifiers must be registered before the main key; otherwise macOS / IME
-                        // treats the letter as plain typing (e.g. Cmd+F becomes "f" in the text box).
-                        #[cfg(target_os = "macos")]
-                        std::thread::sleep(std::time::Duration::from_millis(160));
-                        #[cfg(not(target_os = "macos"))]
-                        std::thread::sleep(std::time::Duration::from_millis(55));
-                    }
-                    crate::computer_use::control_session::foreground_allowed()
-                        .map_err(OpenBitFunError::tool)?;
-                    e.key(last, Direction::Click)
-                        .map_err(|err| OpenBitFunError::tool(format!("key click: {}", err)))?;
-                    for k in mods.iter().rev() {
-                        e.key(*k, Direction::Release).map_err(|err| {
-                            OpenBitFunError::tool(format!("key release: {}", err))
-                        })?;
-                    }
-                    if chord_has_modifier {
-                        std::thread::sleep(std::time::Duration::from_millis(35));
-                    }
+                    .any(|k| matches!(k, Key::Meta | Key::Control | Key::Shift | Key::Alt));
+                send_chord(
+                    modifiers,
+                    main,
+                    || {
+                        if has_modifier {
+                            // Let the OS/IME register modifiers before the main key.
+                            #[cfg(target_os = "macos")]
+                            std::thread::sleep(Duration::from_millis(160));
+                            #[cfg(not(target_os = "macos"))]
+                            std::thread::sleep(Duration::from_millis(55));
+                        }
+                        // Focus may have changed during the modifier delay.
+                        if !modifiers.is_empty() {
+                            Self::ensure_foreground_target()?;
+                        }
+                        Ok(())
+                    },
+                    |key, direction| {
+                        e.key(key, direction).map_err(|err| {
+                            OpenBitFunError::tool(format!("key {direction:?}: {err}"))
+                        })
+                    },
+                )?;
+                if has_modifier {
+                    std::thread::sleep(Duration::from_millis(35));
                 }
                 Ok(())
             })
@@ -1140,5 +1172,78 @@ impl NativeComputerUseHost {
         ComputerUseHost::computer_use_trust_pointer_after_text_input(self);
         ComputerUseHost::computer_use_record_mutation(self, ComputerUseLastMutationKind::TypeText);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn enter_cannot_be_used_as_a_modifier_to_submit_twice() {
+        let host = NativeComputerUseHost::new();
+        for key in ["ENTER", "Return", "kp_enter", "\n", "\r"] {
+            let error = host
+                .key_chord(vec![key.into(), "return".into()])
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("INVALID_PARAMS"), "{error}");
+        }
+    }
+
+    #[test]
+    fn focus_loss_releases_all_modifiers_without_submitting_or_masking_the_error() {
+        let mut events = Vec::new();
+        let result = send_chord(
+            &[Key::Control, Key::Shift],
+            Key::Return,
+            || Err(OpenBitFunError::tool("[FOREGROUND_TARGET_MISMATCH]")),
+            |key, direction| {
+                events.push((key, direction));
+                if (key, direction) == (Key::Shift, Direction::Release) {
+                    return Err(OpenBitFunError::tool("release failed"));
+                }
+                Ok(())
+            },
+        );
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("FOREGROUND_TARGET_MISMATCH"));
+        assert_eq!(
+            events,
+            [
+                (Key::Control, Direction::Press),
+                (Key::Shift, Direction::Press),
+                (Key::Shift, Direction::Release),
+                (Key::Control, Direction::Release),
+            ]
+        );
+    }
+
+    #[test]
+    fn partial_modifier_failure_releases_only_successfully_pressed_keys() {
+        let mut events = Vec::new();
+        let result = send_chord(
+            &[Key::Control, Key::Shift],
+            Key::Return,
+            || panic!("main key must not run"),
+            |key, direction| {
+                events.push((key, direction));
+                if key == Key::Shift {
+                    return Err(OpenBitFunError::tool("press failed"));
+                }
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(
+            events,
+            [
+                (Key::Control, Direction::Press),
+                (Key::Shift, Direction::Press),
+                (Key::Control, Direction::Release),
+            ]
+        );
     }
 }

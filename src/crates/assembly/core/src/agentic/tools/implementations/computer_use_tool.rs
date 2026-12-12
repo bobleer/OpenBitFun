@@ -233,13 +233,15 @@ impl ComputerUseTool {
         Self
     }
 
+    const KEYS_DESCRIPTION: &'static str = "Simultaneous key chord, modifiers first, e.g. [\"command\", \"f\"]. For global key_chord, check interaction_state.enter_ready before Return/Enter. If false or the target or focus changed, observe again and verify the intended target. Do not repeat a click just to send Enter.";
+
     /// Tool description when the primary model is **text-only** (no `screenshot` / JPEG workflow).
     fn description_text_only() -> String {
         let os = Self::host_os_label();
         let keys = Self::key_chord_os_hint();
         format!(
             "Desktop application control on {}. {} For OpenBitFun settings and product operations (including MCP configuration), use OpenBitFunControl discovery and its supported operations first; opening settings is not configuration success. For OpenBitFun MiniApps, prefer MiniAppBrowser when available (its bridge/DOM/input controls; missing semantic actions alone do not justify desktop fallback). Ordinary web pages use ControlHub when available. \
-Text-only model: observe the selected app through get_app_state or describe_screen and read AX/OCR facts; do not call screenshot or guess unseen pixels. \
+This session receives text observations only. Use get_app_state or describe_screen and read AX/OCR facts. Do not call screenshot, use view_image to estimate click coordinates or guess unseen pixels. \
 Begin each new user GUI task with start_control once (background by default); keep that session through verification. Use list_apps for application identity and list_windows for window titles and exact {{pid,window_id}} selection. After a missing/wrong window, inspect list_windows across processes (query matches application names, bundle ids and titles) before concluding the task is unavailable; app input results list opened_windows that appeared in any process. Reuse the selector or omit app to follow the bound window. \
 Use app_batch by default for already-decided app_click/app_type_text/app_key_chord/app_scroll steps. Focus and exact Unicode text fit in one app_type_text step. Batch known search input and its submit key, or several observed fields. \
 One batch returns ordered receipts and one final observation. End it when new information is needed; reuse the result without a duplicate read or routine delay. \
@@ -490,7 +492,7 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
                 "required": ["screenshot_id", "x", "y", "width", "height"],
                 "additionalProperties": false
             },
-            "include_image": {"type":"boolean","description":"For get_app_state and app_batch/app input results: include the final window image (default true). For describe_screen: default false; true attaches the same target image for vision models. Set false when AX text is sufficient; keep true for visual, canvas or image-coordinate decisions. Does not change input capability or authorization."},
+            "include_image": {"type":"boolean","description":"For get_app_state, app_wait_for and app_batch/app input results: include the final window image (default true). For describe_screen: default false; true attaches the same target image for vision models. Set false when AX text is sufficient; keep true for visual, canvas or image-coordinate decisions. Does not change input capability or authorization."},
             "only_visible": { "type": "boolean", "description": "For `list_apps`: list only visible apps when true." },
             "target": Self::app_target_schema(false),
             "focus": Self::app_target_schema(true),
@@ -675,7 +677,7 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
         }
         properties["app_name"]["description"] = json!("Application name, bundle identifier or path for open_app. Background mode requests a launch without activation where the host supports it; then observe the returned target.");
         properties["include_image"]["description"] = json!(if vision {
-            "get_app_state and app_batch/app input results: default true. describe_screen: default false, set true to attach the target image for a vision model. Keep images for canvas/game decisions; false when AX text suffices."
+            "get_app_state, app_wait_for and app_batch/app input results: default true. describe_screen: default false, set true to attach the target image for a vision model. Keep images for canvas/game decisions; false when AX text suffices."
         } else {
             "Ignored for text-only models (observations return AX/OCR text without images)."
         });
@@ -752,10 +754,7 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
                 "max_output_bytes",
                 "clipboard_get: optional byte cap for returned clipboard text (default 65536).",
             ),
-            (
-                "keys",
-                "Simultaneous key chord array, e.g. [\"command\", \"f\"].",
-            ),
+            ("keys", Self::KEYS_DESCRIPTION),
             (
                 "focus_idx",
                 "app_key_chord: optional AX node index to focus before sending the key chord.",
@@ -845,7 +844,7 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
             "use_screen_coordinates": { "type": "boolean", "description": "For `mouse_move`, `drag`: **must be true** — global display coordinates from `move_to_text`, `locate`, AX, or `pointer_global`. **Not** for `click`." },
             "delta_x": { "type": "integer", "description": "For `pointer_move_rel`: horizontal delta (negative=left); also accepted as `dx`. For `scroll`: horizontal wheel delta." },
             "delta_y": { "type": "integer", "description": "For `pointer_move_rel`: vertical delta (negative=up); also accepted as `dy`. For `scroll`: vertical wheel delta." },
-            "keys": { "type": "array", "items": { "type": "string" }, "description": "For `key_chord`: keys in order — modifiers first, then the main key. Desktop host waits after pressing modifiers so shortcuts register (important on macOS with IME)." },
+            "keys": { "type": "array", "items": { "type": "string" }, "description": Self::KEYS_DESCRIPTION },
             "target_text": { "type": "string", "description": "For `move_to_target` / `click_target`: visible or accessible text. The resolver tries AX first, then OCR." },
             "target_match_index": { "type": "integer", "minimum": 1, "description": "For `move_to_target` / `click_target`: optional 1-based OCR match index when you want a specific candidate." },
             "move_to_text_match_index": { "type": "integer", "minimum": 1, "description": "For `move_to_text` and unified target actions: **1-based** OCR match index." },
@@ -883,12 +882,10 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
 
     async fn move_to_text_disambiguation_response(
         host_ref: &dyn crate::agentic::tools::computer_use_host::ComputerUseHost,
-        context: &ToolUseContext,
         text_query: &str,
         ocr_region_native: Option<OcrRegionNative>,
         matches: &[ScreenOcrTextMatch],
     ) -> OpenBitFunResult<Vec<ToolResult>> {
-        Self::require_multimodal_tool_output_for_screenshot(context)?;
         let take = matches.len().min(Self::MOVE_TO_TEXT_DISAMBIGUATION_MAX);
         let mut attachments: Vec<ToolImageAttachment> = Vec::with_capacity(take);
         let mut candidates: Vec<Value> = Vec::with_capacity(take);
@@ -1034,8 +1031,9 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
     async fn describe_screen(
         host: &dyn ComputerUseHost,
         input: &Value,
-        text_only: bool,
+        image_unavailable: Option<&str>,
     ) -> OpenBitFunResult<Vec<ToolResult>> {
+        let text_only = image_unavailable.is_some();
         let include_image = match input.get("include_image") {
             None => false,
             Some(Value::Bool(value)) => *value && !text_only,
@@ -1149,6 +1147,10 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
             "ocr_text": ocr_text, "ocr_status": ocr_status, "ocr_error": ocr_error,
             "output_is_complete": true,
         });
+        if let Some(reason) = image_unavailable {
+            body["image_unavailable_reason"] = json!(reason);
+            body["targeting_hint"] = json!("Use observed node_idx or ocr_text targets. Do not derive coordinates from unseen pixels or a saved screenshot. If neither AX nor OCR identifies the target, report the missing evidence.");
+        }
         if let Some(shot) = &screenshot {
             body["screenshot_meta"] = json!({
                 "screenshot_id": shot.screenshot_id, "capture_frame": shot.capture_frame,
@@ -1182,20 +1184,13 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
         }])
     }
 
-    /// Screenshot tool results attach JPEGs via `tool_image_attachments`; only providers whose
-    /// request converters emit multimodal tool output are supported.
-    fn require_multimodal_tool_output_for_screenshot(ctx: &ToolUseContext) -> OpenBitFunResult<()> {
-        if !ctx.primary_model_supports_image_understanding() {
-            return Err(OpenBitFunError::tool(
-                "The primary model does not accept images; do not use ComputerUse action `screenshot` or other image-producing steps. Use get_app_state/describe_screen and observed node_idx or ocr_text app-scoped targets.".to_string(),
-            ));
-        }
-        if ctx.primary_model_facts().multimodal_tool_output_supported() {
-            return Ok(());
-        }
-        Err(OpenBitFunError::tool(
-            "Screenshot results include images in tool results; set the primary model to an image-capable model using Anthropic, OpenAI Chat/Responses, or Gemini API format.".to_string(),
-        ))
+    /// Listings without model metadata keep the full catalog for compatibility.
+    /// A selected model must also have a transport that sends tool-result images.
+    fn offers_image_actions(context: Option<&ToolUseContext>) -> bool {
+        context.is_none_or(|ctx| {
+            ctx.primary_model_facts() == &Default::default()
+                || ctx.image_observation_unavailable_reason().is_none()
+        })
     }
 
     fn resolve_xy_f64(
@@ -1702,7 +1697,7 @@ impl Tool for ComputerUseTool {
 Observe a known app with get_app_state. Use list_apps for application identity and list_windows for exact window titles and {{pid,window_id}}. A helper with no window or a screenshot of the wrong window calls for window discovery (list_windows query matches application names, bundle ids and titles across processes), not a conclusion that the task is closed; app input results list opened_windows that appeared in any process. On app-zoom-v1 hosts, get_app_state zoom re-captures an unclear region of a screenshot at higher detail. Begin each new user GUI task with start_control once (background by default); keep that session through verification. Reuse the selector or omit app to keep the bound window. \
 Use app_batch by default for already-decided app_click/app_type_text/app_key_chord/app_scroll/app_drag steps. Focus and Unicode input fit in one app_type_text step. Batch known search input plus its submit key, or several observed form fields; end the batch when new information is needed. \
 One batch returns ordered receipts and one final observation. Use that result for the next decision, without a duplicate screenshot or routine delay; finish when the requested outcome is verified. \
-Set include_image=false when AX text is enough for the next decision; keep the default true for visual, canvas or image-coordinate work. Read tree_text, observation_id, screenshot_id, geometry and errors. Use observed image_xy with its exact screenshot_id; echo observation_id for node/index input when available. AX/OCR are optional precision aids for visible graphical controls. \
+Set include_image=false when AX text is enough for the next decision; keep the default true for visual, canvas or image-coordinate work. Read tree_text, observation_id, screenshot_id, geometry and errors. Inspect the attached pixels directly. Never ask view_image to estimate click coordinates. Use observed image_xy with its exact screenshot_id; echo observation_id for node/index input when available. AX/OCR are optional precision aids for visible graphical controls. \
 A submitted event or changed digest does not prove completion. Verify intended content; never replay completed steps after partial failure, and check delivery before retrying a submission. \
 Prefer background mode. For the user's requested GUI task, switch with start_control(mode=foreground) when background delivery is unsupported or verified ineffective, unless the user required background-only/no-disruption. Use activate_app on activate-app-v1 hosts and its fresh observation before global input; Linux uses the consented portal surface. Never replay uncertain input. Respect Stop, cancellation and permission denial; stop_control releases the session when finished. \
 Capabilities describe available routes, not support for every control. Use supported recovery or report the limitation. Text-only models use describe_screen/get_app_state and AX/OCR targets. Use clipboard_get to read plain text from the runtime host clipboard (optional max_output_bytes, default 65536), and clipboard_set with text to replace it; an empty string clears it. Clipboard actions do not activate or paste into an application and are unavailable during window-only sharing. \
@@ -1723,9 +1718,7 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
         &self,
         context: Option<&ToolUseContext>,
     ) -> OpenBitFunResult<String> {
-        let vision = context
-            .map(|c| c.primary_model_supports_image_understanding())
-            .unwrap_or(true);
+        let vision = Self::offers_image_actions(context);
         if vision {
             self.description().await
         } else {
@@ -1743,7 +1736,7 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
             "use_screen_coordinates": { "type": "boolean", "description": "For `mouse_move`, `drag`: **must be true** — global display coordinates (e.g. macOS points) from `move_to_text`, `locate`, AX, or `pointer_global`. **Not** for `click`." },
             "delta_x": { "type": "integer", "description": "For `pointer_move_rel`: horizontal delta (negative=left); also accepted as `dx`. **Not** allowed as the first move after `screenshot` (host). For `scroll`: horizontal wheel delta." },
             "delta_y": { "type": "integer", "description": "For `pointer_move_rel`: vertical delta (negative=up); also accepted as `dy`. **Not** allowed as the first move after `screenshot` (host). For `scroll`: vertical wheel delta." },
-            "keys": { "type": "array", "items": { "type": "string" }, "description": "For `key_chord`: keys in order — **modifiers first**, then the main key (e.g. `[\"command\",\"f\"]`). Desktop host waits after pressing modifiers so shortcuts register (important on macOS with IME). Modifiers: command, control, shift, alt/option. Arrows: `up`, `down`, … Host may require a fresh screenshot before Return/Enter when the pointer is stale." },
+            "keys": { "type": "array", "items": { "type": "string" }, "description": Self::KEYS_DESCRIPTION },
             "target_text": { "type": "string", "description": "For `move_to_target` / `click_target`: visible or accessible text. The resolver tries AX text first, then OCR text, without requiring a prior screenshot." },
             "target_match_index": { "type": "integer", "minimum": 1, "description": "For `move_to_target` / `click_target`: optional 1-based OCR match index when you want a specific candidate. Alias of `move_to_text_match_index` for the unified target actions." },
             "move_to_text_match_index": { "type": "integer", "minimum": 1, "description": "For `move_to_text` and unified target actions: **1-based** OCR match index. For `move_to_text`, use after a disambiguation response; for `click_target`, use to pin a candidate." },
@@ -1801,9 +1794,7 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
     }
 
     async fn input_schema_for_model_with_context(&self, context: Option<&ToolUseContext>) -> Value {
-        let vision = context
-            .map(|c| c.primary_model_supports_image_understanding())
-            .unwrap_or(true);
+        let vision = Self::offers_image_actions(context);
         self.model_input_schema(vision)
     }
 
@@ -2169,14 +2160,18 @@ impl ComputerUseTool {
                     crate::agentic::tools::computer_use_host::ControlStartRequest,
                 >(input.clone())
                 .map_err(|e| OpenBitFunError::tool(format!("Invalid control request: {e}")))?;
-                let snapshot = host.start_control(owner, request).await?;
+                let snapshot = host
+                    .start_control_for_turn(owner, context.dialog_turn_id.as_deref(), request)
+                    .await?;
                 Self::watch_control_cancellation(host.clone(), context, snapshot.generation);
                 return Ok(vec![ToolResult::ok(serde_json::to_value(snapshot)?, None)]);
             }
             _ => {}
         }
         let previous_generation = host.control_snapshot().generation;
-        let lease_result = host.acquire_control_action(owner, action).await;
+        let lease_result = host
+            .acquire_control_action_for_turn(owner, context.dialog_turn_id.as_deref(), action)
+            .await;
         let current_generation = host.control_snapshot().generation;
         if current_generation != previous_generation {
             Self::watch_control_cancellation(host.clone(), context, current_generation);
@@ -2458,11 +2453,12 @@ impl ComputerUseTool {
             // + pointer + displays) with NO image bytes. This is the observe and
             // verify step that closes the cowork loop for text-only models.
             "describe_screen" => {
-                let text_only = !context.primary_model_supports_image_understanding();
-                if !text_only && input.get("include_image").and_then(Value::as_bool) == Some(true) {
-                    Self::require_multimodal_tool_output_for_screenshot(context)?;
-                }
-                return Self::describe_screen(host_ref, input, text_only).await;
+                return Self::describe_screen(
+                    host_ref,
+                    input,
+                    context.image_observation_unavailable_reason(),
+                )
+                .await;
             }
 
             // Unified target resolver: AX first, OCR second, explicit screen
@@ -2685,10 +2681,9 @@ impl ComputerUseTool {
 
                     let n = matches.len();
                     if n > 1 && move_to_text_match_index.is_none() {
-                        if context.primary_model_supports_image_understanding() {
+                        if context.image_observation_unavailable_reason().is_none() {
                             return Self::move_to_text_disambiguation_response(
                                 host_ref,
-                                context,
                                 text_query,
                                 ocr_region_native.clone(),
                                 &matches,
@@ -2958,10 +2953,9 @@ impl ComputerUseTool {
                 // A stale catalog or model can still request an image. Perform
                 // a real text observation instead of claiming an empty capture
                 // succeeded and waiving verification without any evidence.
-                if !context.primary_model_supports_image_understanding() {
-                    return Self::describe_screen(host_ref, input, true).await;
+                if let Some(reason) = context.image_observation_unavailable_reason() {
+                    return Self::describe_screen(host_ref, input, Some(reason)).await;
                 }
-                Self::require_multimodal_tool_output_for_screenshot(context)?;
                 let control = host_ref.control_snapshot();
                 if !control.supported
                     || control
@@ -3385,9 +3379,11 @@ mod tests {
         assert!(actions.iter().any(|a| a == "describe_screen"));
     }
 
-    #[test]
-    fn screenshot_admission_includes_gemini_and_rejects_nonvisual_models() {
+    #[tokio::test]
+    async fn screenshot_admission_includes_gemini_and_rejects_nonvisual_models() {
         let mut context = ToolUseContext::for_tool_listing(None, None);
+        let tool = ComputerUseTool::new();
+        assert!(ComputerUseTool::offers_image_actions(Some(&context)));
         for (format, vision, allowed) in [
             ("gemini", true, true),
             ("gemini", false, false),
@@ -3395,10 +3391,18 @@ mod tests {
         ] {
             context.primary_model_facts =
                 tool_runtime::context::PrimaryModelFacts::new("m", "m", format, vision);
+            let schema = tool
+                .input_schema_for_model_with_context(Some(&context))
+                .await;
             assert_eq!(
-                ComputerUseTool::require_multimodal_tool_output_for_screenshot(&context).is_ok(),
+                action_enum(&schema)
+                    .iter()
+                    .any(|action| action == "screenshot"),
                 allowed
             );
+            assert_eq!(schema["properties"].get("zoom").is_some(), allowed);
+            let description = tool.description_with_context(Some(&context)).await.unwrap();
+            assert_eq!(description.contains("text observations only"), !allowed);
         }
     }
 
@@ -4583,6 +4587,15 @@ mod tests {
             }
             Ok(snapshot)
         }
+        async fn app_wait_for(
+            &self,
+            app: AppSelector,
+            _: crate::agentic::tools::computer_use_host::AppWaitPredicate,
+            _: u32,
+            _: u32,
+        ) -> OpenBitFunResult<crate::agentic::tools::computer_use_host::AppStateSnapshot> {
+            self.get_app_state(app, 32, false).await
+        }
         async fn get_app_shortcuts(
             &self,
             app: crate::agentic::tools::computer_use_host::AppSelector,
@@ -4751,6 +4764,7 @@ mod tests {
     fn control_context(host: Arc<ControlRecordingHost>) -> ToolUseContext {
         let mut context = ToolUseContext::for_tool_listing(None, None);
         context.session_id = Some("control-task".into());
+        context.primary_model_facts.api_format = "anthropic".into();
         context.computer_use_host = Some(host);
         context
     }
@@ -5297,6 +5311,86 @@ mod tests {
             .unwrap()
             .iter()
             .any(|event| event.starts_with("observe:")));
+    }
+
+    #[tokio::test]
+    async fn app_observations_respect_transport_and_model_image_support() {
+        let tool = ComputerUseTool::new();
+        for (format, vision, requested, expected) in [
+            ("anthropic", true, true, true),
+            ("openai", true, false, false),
+            ("gemini", false, true, false),
+            ("text-only-transport", true, true, false),
+        ] {
+            let host = Arc::new(ControlRecordingHost {
+                observation_image: true,
+                ..Default::default()
+            });
+            let mut context = control_context(host);
+            context.primary_model_facts =
+                tool_runtime::context::PrimaryModelFacts::new("m", "m", format, vision);
+            for action in ["get_app_state", "app_wait_for", "app_key_chord"] {
+                let mut input =
+                    json!({"action": action, "app":{"pid":421}, "include_image":requested});
+                if action == "app_wait_for" {
+                    input["predicate"] = json!({"kind":"digest_changed","prev_digest":"old"});
+                } else if action == "app_key_chord" {
+                    input["keys"] = json!(["tab"]);
+                }
+                let result = tool.call_impl(&input, &context).await.unwrap();
+                let ToolResult::Result {
+                    data,
+                    image_attachments,
+                    ..
+                } = &result[0]
+                else {
+                    panic!("AX observation expected")
+                };
+                let state = &data["app_state"];
+                assert_eq!(
+                    state["has_screenshot"], expected,
+                    "{format} {action}: {state}"
+                );
+                assert_eq!(state.get("screenshot_meta").is_some(), expected);
+                assert_eq!(
+                    image_attachments.as_ref().map_or(0, Vec::len),
+                    usize::from(expected)
+                );
+                assert_eq!(state["tree_text"], "AXMenuBar target menu");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn unsupported_image_transport_returns_text_observations_for_stale_image_requests() {
+        let tool = ComputerUseTool::new();
+        let host = Arc::new(ControlRecordingHost {
+            observation_image: true,
+            ..Default::default()
+        });
+        let mut context = control_context(host);
+        context.primary_model_facts.api_format = "text-only-transport".into();
+        for action in ["screenshot", "describe_screen"] {
+            let input = json!({"action":action,"app":{"pid":421},"include_image":true});
+            let result = tool.call_impl(&input, &context).await.unwrap();
+            let ToolResult::Result {
+                data,
+                image_attachments,
+                ..
+            } = &result[0]
+            else {
+                panic!("text observation expected")
+            };
+            assert_eq!(data["action"], "describe_screen");
+            assert_eq!(
+                data["image_unavailable_reason"],
+                "provider_no_multimodal_tool_output"
+            );
+            assert_eq!(data["image_bytes"], false);
+            assert_eq!(data["ax_tree_text"], "AXMenuBar target menu");
+            assert!(image_attachments.is_none());
+            assert!(data.get("screenshot_meta").is_none());
+        }
     }
 
     #[tokio::test]

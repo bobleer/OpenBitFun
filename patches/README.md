@@ -88,6 +88,16 @@ cp -R "$base" "$work/nsh-base"
 cargo test --manifest-path "$work/nsh-base/Cargo.toml" --locked --lib --no-default-features context_menu_link_schemes
 ```
 
+## NSH 0.9.0 LAN Web UI
+
+The staging fix in `scripts/nsh-motion-runtime.mjs` resolves the UUID generator
+before NSH installs it on the
+app's Crypto object. On plain HTTP the browser does not supply `randomUUID`.
+Looking it up again after installation calls the shim recursively and prevents
+sending a chat turn. Keep the native method on secure origins and use NSH's
+existing `getRandomValues` fallback elsewhere. Recheck this workaround with
+`node --test scripts/nsh-motion-runtime.test.mjs` when upgrading NSH.
+
 ## NSH 0.9.0 selection and keyboard focus
 
 The platform input adapters preserve the current focus-ring state during a

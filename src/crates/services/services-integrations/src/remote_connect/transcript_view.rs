@@ -101,6 +101,14 @@ fn is_raw_base64_key(key: &str) -> bool {
         .any(|candidate| candidate.eq_ignore_ascii_case(key))
 }
 
+fn is_session_image_reference(key: &str, value: &serde_json::Value) -> bool {
+    key == "source_image_reference"
+        && value.as_str().is_some_and(|path| {
+            path.len() <= SUMMARY_RESULT_STRING_BYTES
+                && path.starts_with("openbitfun://current-session/attachments/images/")
+        })
+}
+
 fn bound_tool_result_value(
     value: serde_json::Value,
     depth: usize,
@@ -141,6 +149,12 @@ fn bound_tool_result_value(
             let total = map.len();
             let mut out = serde_json::Map::with_capacity(total.min(MAX_TOOL_RESULT_OBJECT_KEYS));
             for (key, entry) in map.into_iter().take(MAX_TOOL_RESULT_OBJECT_KEYS) {
+                // A large accessibility tree can consume the entire text
+                // budget before the screenshot's short, opaque reference.
+                if depth == 0 && is_session_image_reference(&key, &entry) {
+                    out.insert(key, entry);
+                    continue;
+                }
                 if is_raw_base64_key(&key) && entry.as_str().is_some_and(|raw| raw.len() > 512) {
                     out.insert(
                         key,
@@ -158,7 +172,11 @@ fn bound_tool_result_value(
 }
 
 /// Shortens one result value in place for a summary read; whether it lost anything.
-fn summarize_tool_result_value(value: &mut serde_json::Value, budget: &mut usize) -> bool {
+fn summarize_tool_result_value(
+    value: &mut serde_json::Value,
+    budget: &mut usize,
+    root: bool,
+) -> bool {
     match value {
         serde_json::Value::String(text) => {
             if should_preserve_raw_tool_string(text) {
@@ -181,14 +199,17 @@ fn summarize_tool_result_value(value: &mut serde_json::Value, budget: &mut usize
             let mut omitted = items.len() > SUMMARY_RESULT_ARRAY_ITEMS;
             items.truncate(SUMMARY_RESULT_ARRAY_ITEMS);
             for entry in items {
-                omitted |= summarize_tool_result_value(entry, budget);
+                omitted |= summarize_tool_result_value(entry, budget, false);
             }
             omitted
         }
         serde_json::Value::Object(map) => {
             let mut omitted = false;
-            for entry in map.values_mut() {
-                omitted |= summarize_tool_result_value(entry, budget);
+            for (key, entry) in map.iter_mut() {
+                if root && is_session_image_reference(key, entry) {
+                    continue;
+                }
+                omitted |= summarize_tool_result_value(entry, budget, false);
             }
             omitted
         }
@@ -347,7 +368,7 @@ fn summarize_tool(tool: &mut TranscriptToolView) {
     tool.detail_omitted |= shorten_input_strings(&mut tool.input, 0);
     let mut budget = SUMMARY_RESULT_TOTAL_BYTES;
     if let Some(result) = tool.result.as_mut() {
-        tool.detail_omitted |= summarize_tool_result_value(result, &mut budget);
+        tool.detail_omitted |= summarize_tool_result_value(result, &mut budget, true);
     }
     let result_has_text = result_has_display_text(tool.result.as_ref());
     if let Some(text) = tool.result_for_assistant.take() {
@@ -1803,7 +1824,8 @@ mod tests {
                     },
                     "app_state": {
                         "tree_text": huge_tree,
-                    }
+                    },
+                    "source_image_reference": format!("openbitfun://current-session/attachments/images/{}.jpg", "a".repeat(64)),
                 })),
                 has_result: true,
                 success: Some(true),
@@ -1841,6 +1863,19 @@ mod tests {
         // nested app_state.tree_text is recognized as display text so redundant
         // resultForAssistant is dropped, and the whole result stays bounded.
         let cu_res = tools[0].result.as_ref().unwrap();
+        let mut summary = cu_res.clone();
+        assert!(summarize_tool_result_value(&mut summary, &mut 0, true));
+        assert_eq!(
+            summary["source_image_reference"],
+            cu_res["source_image_reference"]
+        );
+        assert_eq!(
+            cu_res["source_image_reference"],
+            format!(
+                "openbitfun://current-session/attachments/images/{}.jpg",
+                "a".repeat(64)
+            )
+        );
         assert_eq!(
             cu_res["data_base64"].as_str(),
             Some("[omitted binary payload]")

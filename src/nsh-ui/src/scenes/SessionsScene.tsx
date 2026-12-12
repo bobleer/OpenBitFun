@@ -628,6 +628,9 @@ import { ChoiceCheckbox } from "../ui/ChoiceIndicator";
 import { sessionMenuItems } from "../ui/sessionActions";
 import { ReviewLauncherDialog } from "../ui/ReviewLauncher";
 import { ReviewProgress } from "../ui/ReviewProgress";
+import { computerWindowLabel } from "../computerUsePresentation";
+import { ComputerUsePreview } from "../ui/ComputerUsePreview";
+import { normalizeToolName, toolInputRecord } from "../toolPresentation";
 import { ReviewQueue } from "../ui/ReviewQueue";
 import { reviewRecoveryPresentation } from "../reviewRecovery";
 import { openDeviceSettings } from "../settingsNav";
@@ -3477,7 +3480,8 @@ function SessionToolCard(props: {
     <If when={toolKindOf(props.call) === "question" && state() !== "running" && state() !== "confirmation"}
       else={<ToolCard call={props.call} cardId={props.cardId} status={state()} reviewTarget={reportTarget()} live={props.live} fileContext={fileContext}
         onOpenSubagent={() => void openToolSubagent(props.call, props.pane, props.sessionKey, toolWorkspaceId())}
-        sessionId={toolSessionId()} workspaceId={toolWorkspaceId()} />}>
+        sessionId={toolSessionId()} workspaceId={toolWorkspaceId()}
+        deviceId={props.sessionKey ? deviceIdOfKey(props.sessionKey) : owner()?.workspace.deviceId} />}>
       <QuestionOutcomeCard call={props.call} id={props.call.id ?? props.cardId} sessionKey={props.sessionKey}
         turnId={props.turnId} send={(origin, message) => sendSessionCardMessage(origin, message, "immediate")}
         fallback={<ToolCard call={props.call} cardId={props.cardId} status={state()} live={props.live} />} />
@@ -14293,6 +14297,38 @@ function reviewParentTarget(pane: 0 | 1): ReviewTarget | null {
   };
 }
 
+function ComputerUseInPane(props: { pane: 0 | 1 }) {
+  const secondary = props.pane === 1;
+  const session = secondary ? secondarySessionId : activeSessionId;
+  const device = secondary ? secondarySessionDevice : activeSessionDevice;
+  const live = secondary ? secondaryLiveTurn : liveTurn;
+  const turns = secondary ? secondaryTurns : sessionTurns;
+  const current = computed(() => {
+    const id = session();
+    if (!id || isRemoteWorkspace(secondary ? secondaryWorkspaceRecord() : activeWorkspace())) return null;
+    const turn = live();
+    if (turn && turn.sessionId === id && (turn.deviceId ?? "") === device()) {
+      if (turn.settling) return null;
+      for (let i = turn.rounds.length - 1; i >= 0; i--) {
+        const tool = turn.rounds[i].tools.findLast(item =>
+          normalizeToolName(item.effectiveToolName || item.toolName) === "computeruse");
+        if (tool) return tool;
+      }
+    }
+    // A restored active turn can precede the next live event.
+    const saved = turns().at(-1);
+    if (!saved || saved.settled || saved.status !== "active" || (turn?.turnId && saved.turnId !== turn.turnId)) return null;
+    const item = saved.items.findLast(entry => entry.kind === "tool" && normalizeToolName(entry.tool.name) === "computeruse");
+    return item?.kind === "tool" ? item.tool : null;
+  });
+  const input = computed(() => toolInputRecord(current()?.input));
+  const application = computed(() => computerWindowLabel(input(), current()?.result));
+  return <If when={!!current()}>
+    <ComputerUsePreview session={() => session() ?? ""} device={device} padding={secondary ? secondaryColumnPadX : primaryColumnPadX}
+      application={application} action={() => String(input().action ?? "")} />
+  </If>;
+}
+
 function ReviewProgressInPane(props: { pane: 0 | 1 }) {
   const target = computed(() => reviewParentTarget(props.pane));
   const scope = computed(() => {
@@ -14337,6 +14373,7 @@ function SecondarySessionPane(props?: { auxPaneHosted?: boolean }) {
             <QuestionPrompts items={secondaryQuestions} device={secondaryDeviceLabel} padX={secondaryColumnPadX} />
             <ReviewQueue target={() => reviewParentTarget(1)} padding={secondaryColumnPadX} width={contentWidth} />
             <ReviewProgressInPane pane={1} />
+            <ComputerUseInPane pane={1} />
             <SessionReviewRecords target={() => reviewParentTarget(1)} padding={secondaryColumnPadX} width={contentWidth} />
           </>
         </If>
@@ -15171,6 +15208,7 @@ function SessionWorkspace(props: SessionsSceneProps) {
             <SessionReviewNotes />
             <ReviewQueue target={() => reviewParentTarget(0)} padding={primaryColumnPadX} width={contentWidth} />
             <ReviewProgressInPane pane={0} />
+            <ComputerUseInPane pane={0} />
             <SessionReviewRecords target={() => reviewParentTarget(0)} padding={primaryColumnPadX} width={contentWidth} />
             <ReviewLauncherDialog />
           </>

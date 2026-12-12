@@ -163,6 +163,26 @@ test("viewport growth and content shrinkage never falsely detach auto-follow", (
   expect(h.ctrl.following()).toBe(true);
 });
 
+test("opening a Computer Use preview while a tool row shrinks keeps a following reader at the tail", () => {
+  const h = createHarness();
+  h.ctrl.handleScroll(scrollEvent(5432, 6110, 678));
+  // The row loses eight points and NSH anchors by that amount. The panel
+  // reduces the available height by 88 points in this same layout.
+  h.ctrl.handleScroll(scrollEvent(5424, 6102, 590));
+  expect(h.ctrl.following()).toBe(true);
+  h.flushFrame();
+  expect(h.calls).toEqual([{ kind: "end", animated: false }]);
+
+  h.ctrl.handleScroll(scrollEvent(5512, 6102, 590));
+  h.ctrl.handleWheel(wheelEvent(-40));
+  h.ctrl.handleScroll(scrollEvent(5472, 6102, 590));
+  h.calls.length = 0;
+  h.ctrl.handleScroll(scrollEvent(5464, 6094, 360));
+  h.flushFrame();
+  expect(h.ctrl.following()).toBe(false);
+  expect(h.calls).toEqual([]);
+});
+
 test("non-wheel upward scroll (keyboard / scrollbar jump / headless scroll) detaches even within 20px of bottom", () => {
   const h = createHarness();
   h.ctrl.handleScroll(scrollEvent(600, 1200, 600));
@@ -170,6 +190,20 @@ test("non-wheel upward scroll (keyboard / scrollbar jump / headless scroll) deta
 
   // Step up 10px to y=590 without an onWheel event.
   h.ctrl.handleScroll(scrollEvent(590, 1200, 600));
+  expect(h.ctrl.following()).toBe(false);
+});
+
+test("a preview resize can coincide with a new row and a negative anchor correction", () => {
+  const h = createHarness();
+  h.ctrl.handleScroll(scrollEvent(5432, 6110, 678));
+  h.ctrl.handleScroll(scrollEvent(5424, 6166, 590));
+  h.flushFrame();
+  expect(h.ctrl.following()).toBe(true);
+  expect(h.calls).toEqual([{ kind: "end", animated: false }]);
+
+  h.ctrl.handleScroll(scrollEvent(5576, 6166, 590));
+  h.ctrl.handleScrollDragStart({ offset: { x: 0, y: 5576 } });
+  h.ctrl.handleScroll(scrollEvent(5520, 6166, 360));
   expect(h.ctrl.following()).toBe(false);
 });
 

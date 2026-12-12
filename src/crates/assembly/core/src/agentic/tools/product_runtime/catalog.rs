@@ -1653,7 +1653,19 @@ mod tests {
     async fn product_manifest_keeps_view_image_for_multimodal_anthropic_context() {
         let allowed_tools = vec!["Read".to_string(), "view_image".to_string()];
 
-        let manifest = resolve_product_resolved_tool_manifest(
+        // The baseline runtime intentionally excludes optional tool groups
+        // even when their implementations are compiled for a focused test.
+        #[cfg(not(feature = "product-full"))]
+        let registry = {
+            use crate::agentic::tools::implementations::ViewImageTool;
+            let mut registry = create_tool_registry();
+            registry.register_tool(Arc::new(ViewImageTool::new()));
+            Arc::new(tokio::sync::RwLock::new(registry))
+        };
+        #[cfg(feature = "product-full")]
+        let registry = super::get_global_tool_registry();
+        let manifest = super::resolved_manifest_from_registry(
+            &registry,
             &allowed_tools,
             &AgentToolPolicyOverrides::default(),
             &multimodal_anthropic_tool_context(Some("test-agent")),

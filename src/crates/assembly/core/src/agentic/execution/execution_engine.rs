@@ -2389,18 +2389,24 @@ impl ExecutionEngine {
                     if images.is_none()
                         && (view_image_reply || Self::message_bears_images(msg) || mcp_image_marker)
                     {
-                        let paths: Vec<&str> = if let Some(source) = view_source {
-                            vec![source]
-                        } else if !references.is_empty() {
-                            references.iter().map(String::as_str).collect()
+                        let note = if name == "ComputerUse" {
+                            // A saved window capture is historical evidence. Reloading it
+                            // through a vision model cannot refresh live input targets.
+                            "[Earlier window pixels omitted. For authorized live control, if ComputerUse is available, observe the target again with get_app_state or describe_screen and use current AX/OCR facts. Never infer click coordinates from an old screenshot or replay a submitted action.]".to_string()
                         } else {
-                            view_path.into_iter().collect()
+                            let paths: Vec<&str> = if let Some(source) = view_source {
+                                vec![source]
+                            } else if !references.is_empty() {
+                                references.iter().map(String::as_str).collect()
+                            } else {
+                                view_path.into_iter().collect()
+                            };
+                            Self::historical_image_note(
+                                &paths,
+                                view_image_unavailable,
+                                &image_context,
+                            )
                         };
-                        let note = Self::historical_image_note(
-                            &paths,
-                            view_image_unavailable,
-                            &image_context,
-                        );
                         if view_image_reply {
                             assistant_text = Some(note);
                         } else {
@@ -6020,6 +6026,41 @@ mod tests {
             panic!("tool result")
         };
         assert_eq!(image_attachments.unwrap()[0].data_base64, pixels);
+    }
+
+    #[tokio::test]
+    async fn computer_use_history_keeps_receipts_without_recommending_old_pixel_targets() {
+        let mut message = Message::tool_result(ToolResult {
+            tool_id: "input".into(),
+            tool_name: "ComputerUse".into(),
+            effective_tool_name: None,
+            result: json!({"status":"submitted","screenshot_id":"old"}),
+            result_for_assistant: Some("Input submitted".into()),
+            is_error: false,
+            duration_ms: None,
+            image_attachments: None,
+        })
+        .with_turn_id("old".into());
+        message.metadata.tool_image_references =
+            vec!["openbitfun://current-session/attachments/images/old.jpg".into()];
+        for attach_images in [false, true] {
+            let messages = ExecutionEngine::build_ai_messages_for_send(
+                std::slice::from_ref(&message),
+                "openai",
+                None,
+                None,
+                "new",
+                attach_images,
+                &[],
+            )
+            .await
+            .unwrap();
+            let text = messages[0].content.as_deref().unwrap();
+            assert!(text.contains("Input submitted"), "{text}");
+            assert!(text.contains("describe_screen"), "{text}");
+            assert!(!text.contains("view_image"), "{text}");
+            assert!(messages[0].tool_image_attachments.is_none());
+        }
     }
 
     #[tokio::test]

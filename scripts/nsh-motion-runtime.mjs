@@ -109,14 +109,27 @@ function installedComponent(component, env) {
   return dir;
 }
 
+// NSH 0.9.0 realm.js installs the shim on the same Crypto object on HTTP LAN
+// pages. Resolve the browser method before installation to avoid self-recursion.
+// Apply the same fix to the source and the prebuilt copy used by nsh package.
+function patchWebUuid(file) {
+  const source = readFileSync(file, 'utf8');
+  const lookup = 'randomUUID: () => nativeCrypto.randomUUID ? nativeCrypto.randomUUID() : randomUUID(),';
+  if (!source.includes(lookup)) throw new Error(`Recheck the NSH LAN UUID workaround in ${file}`);
+  writeFileSync(file, source.replace(lookup, 'randomUUID: nativeCrypto.randomUUID?.bind(nativeCrypto) ?? randomUUID,'));
+}
+
 export function webRuntimeEnv(env, development = false) {
   const source = installedComponent('web', env);
   const patch = path.join(patches, 'web.patch');
   const module = development ? 'nsh-dev.wasm' : 'nsh-browser.wasm';
-  const runtime = prepare(development ? 'web-dev' : 'web', [patch, path.join(source, 'nsh.js'), path.join(source, module)], stage => {
+  const inputs = ['nsh.js', 'browser/standard.js', 'browser/bootstrap.js', module].map(file => path.join(source, file));
+  const runtime = prepare(development ? 'web-dev' : 'web', [patch, ...inputs], stage => {
     const web = path.join(stage, 'web');
     cpSync(source, web, { recursive: true });
     applyPatch(web, patch);
+    patchWebUuid(path.join(web, 'browser', 'standard.js'));
+    patchWebUuid(path.join(web, 'browser', 'bootstrap.js'));
   });
   return { ...env, NSH_RUNTIME: runtime };
 }

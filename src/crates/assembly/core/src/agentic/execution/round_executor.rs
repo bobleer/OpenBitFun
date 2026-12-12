@@ -96,6 +96,17 @@ struct FailedModelAttempt<'a> {
     remaining_attempts: usize,
 }
 
+/// The transcript persists the result, but does not carry model-context
+/// metadata. Give it the same session-local source as view_image, never the
+/// bytes or a host path. Multiple crops are not a single screenshot.
+fn record_computer_use_preview(name: &str, result: &mut serde_json::Value, references: &[String]) {
+    if let ("ComputerUse", Some(fields), [reference]) = (name, result.as_object_mut(), references) {
+        if reference.starts_with("openbitfun://current-session/attachments/images/") {
+            fields.insert("source_image_reference".into(), reference.clone().into());
+        }
+    }
+}
+
 fn normalize_deferred_tool_calls_for_replay(tool_calls: &mut [ToolCall]) {
     for tool_call in tool_calls {
         if tool_call.tool_name != CALL_DEFERRED_TOOL_NAME {
@@ -2370,6 +2381,8 @@ impl RoundExecutor {
         for message in &mut tool_result_messages {
             if let MessageContent::ToolResult {
                 image_attachments: Some(images),
+                tool_name,
+                effective_tool_name,
                 result_for_assistant,
                 result,
                 ..
@@ -2381,7 +2394,14 @@ impl RoundExecutor {
                 )
                 .await
                 {
-                    Ok(references) => message.metadata.tool_image_references = references,
+                    Ok(references) => {
+                        record_computer_use_preview(
+                            effective_tool_name.as_deref().unwrap_or(tool_name),
+                            result,
+                            &references,
+                        );
+                        message.metadata.tool_image_references = references;
+                    }
                     Err(error) => {
                         warn!(
                             "Failed to save tool image snapshots: message_id={}, error={error}",
@@ -2854,6 +2874,57 @@ pub(super) mod tests {
         ));
         lifecycle.observe_output(true);
         assert!(!RoundExecutor::allows_pool_failover(&lifecycle, &error));
+    }
+
+    #[test]
+    fn computer_use_preview_survives_history_without_pixels_or_host_paths() {
+        use crate::agentic::core::{Message, ToolResult};
+        let reference = format!(
+            "openbitfun://current-session/attachments/images/{}.jpg",
+            "a".repeat(64)
+        );
+        let mut result = json!({"action":"screenshot"});
+        for (name, images) in [
+            ("Other", vec![reference.clone()]),
+            ("ComputerUse", vec!["/local/private.jpg".to_owned()]),
+            ("ComputerUse", vec![reference.clone(), reference.clone()]),
+        ] {
+            super::record_computer_use_preview(name, &mut result, &images);
+            assert!(result.get("source_image_reference").is_none());
+        }
+        super::record_computer_use_preview(
+            "ComputerUse",
+            &mut result,
+            std::slice::from_ref(&reference),
+        );
+        let assistant = Message::assistant_with_tools(
+            String::new(),
+            vec![ToolCall {
+                tool_id: "shot".into(),
+                tool_name: "ComputerUse".into(),
+                arguments: json!({"action":"screenshot"}),
+                ..Default::default()
+            }],
+        );
+        let message = Message::tool_result(ToolResult {
+            tool_id: "shot".into(),
+            tool_name: "ComputerUse".into(),
+            effective_tool_name: None,
+            result,
+            result_for_assistant: Some("Observation".into()),
+            is_error: false,
+            duration_ms: None,
+            image_attachments: None,
+        });
+        let rounds = super::SessionManager::build_model_rounds_from_messages(
+            &[assistant, message],
+            "turn",
+            1,
+        );
+        let saved = rounds[0].tool_items[0].tool_result.as_ref().unwrap();
+        assert_eq!(saved.result["source_image_reference"], reference);
+        assert_eq!(saved.result_for_assistant.as_deref(), Some("Observation"));
+        assert!(saved.image_attachments.is_none());
     }
 
     #[test]

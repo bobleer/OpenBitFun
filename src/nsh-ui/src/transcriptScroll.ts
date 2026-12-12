@@ -637,6 +637,7 @@ export function createTranscriptScrollController(
     const prevViewportHeight = lastViewportHeight;
     const prevDistFromEnd = prevObserved ? Math.max(0, prevRawMax - prevClampedY) : distFromEnd;
     const maxShrink = prevObserved ? Math.max(0, prevRawMax - rawMax) : 0;
+    const resized = prevObserved && Math.abs(viewportHeight - prevViewportHeight) > 1;
 
     hasObservedScroll = true;
     lastClampedY = clampedY;
@@ -673,6 +674,15 @@ export function createTranscriptScrollController(
     }
 
     if (following() && movedUp) {
+      // A preview can resize the viewport just as NSH re-anchors a settled
+      // tool row. Its offset may drop even if another new row grew the list.
+      // Wheel intent already detached in handleWheel. Never override a drag,
+      // momentum, a reader away from the tail, or a normal keyboard scroll.
+      if (resized && prevDistFromEnd <= 4 && !userDragging && !inMomentum) {
+        highWaterY = clampedY;
+        if (distFromEnd > 4) scheduleFollowEnd();
+        return;
+      }
       // Detach immediately even if the user is still inside the bottom band.
       detachWithWheelGrace();
       wasNearStartWhileDetached = nearStartNow;
@@ -698,7 +708,7 @@ export function createTranscriptScrollController(
         !userDragging &&
         prevObserved &&
         distFromEnd > 4 &&
-        (rawMax > prevRawMax + 2 || Math.abs(viewportHeight - prevViewportHeight) > 1)
+        (rawMax > prevRawMax + 2 || resized)
       ) {
         // Content expanded (for example, viewport resize re-wrapped markdown or
         // bottom cells measured taller) while following tail: stay pinned at end.

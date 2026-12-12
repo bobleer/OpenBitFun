@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
-import { applyPatch } from './nsh-motion-runtime.mjs';
+import { findMatchingNsh } from './ci/install-nsh.mjs';
+import { applyPatch, webRuntimeEnv } from './nsh-motion-runtime.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -78,5 +80,35 @@ test('.gitattributes pins patch files and patches/ assets to LF', () => {
   for (const file of checked) {
     assert.match(output, new RegExp(`${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: text: set`));
     assert.match(output, new RegExp(`${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: eol: lf`));
+  }
+});
+
+test('packaged NSH can generate turn ids on both HTTP LAN and secure origins', t => {
+  const nsh = findMatchingNsh();
+  const runtime = nsh && (process.env.NSH_RUNTIME || path.resolve(path.dirname(realpathSync(nsh.binary)), '../runtime'));
+  if (!runtime || !existsSync(path.join(runtime, 'web', 'browser', 'bootstrap.js'))) {
+    return t.skip('NSH web component is not installed');
+  }
+  const staged = webRuntimeEnv(process.env).NSH_RUNTIME;
+  const bootstrap = readFileSync(path.join(staged, 'web', 'browser', 'bootstrap.js'), 'utf8');
+  for (const secure of [false, true]) {
+    const crypto = { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) };
+    if (secure) crypto.randomUUID = function () { assert.equal(this, crypto); return 'native'; };
+    let modules;
+    runInNewContext(bootstrap, {
+      crypto, Blob, File, URL, URLSearchParams, TextEncoder, TextDecoder, performance,
+      setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask,
+      __nsh_browser_bootstrap: host => { modules = host.createStandard(); },
+    });
+    const generator = modules.get('crypto').randomUUID;
+    if (secure) {
+      assert.equal(generator(), 'native');
+    } else {
+      // As in realm.js, expose the shim on the same Crypto instance.
+      crypto.randomUUID = generator;
+      const first = crypto.randomUUID();
+      assert.match(first, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      assert.notEqual(crypto.randomUUID(), first);
+    }
   }
 });
