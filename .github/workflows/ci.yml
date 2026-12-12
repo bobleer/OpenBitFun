@@ -423,9 +423,9 @@ jobs:
           node-version-file: package.json
           package-manager-cache: false
 
-      # The shared UI imports parse5, yaml and zod from the root package.
+      # Install shared UI imports and run postinstall to build the renderer assets.
       - name: Install NSH UI dependencies
-        run: pnpm --filter . install --frozen-lockfile --ignore-scripts
+        run: pnpm install --frozen-lockfile
 
       - name: Install NSH CLI
         run: node scripts/ci/install-nsh.mjs

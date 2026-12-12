@@ -814,7 +814,7 @@ test('gates fast checks and PR packaging behind one fail-closed build decision',
   assert.match(nshUiJob.if, /!cancelled\(\)/);
   assert.match(nshUiJob.if, /frontend_required != 'false'/);
   const pnpmSetup = nshUiJob.steps.findIndex((step) => step.uses?.startsWith('pnpm/action-setup@'));
-  const uiInstall = 'pnpm --filter . install --frozen-lockfile --ignore-scripts';
+  const uiInstall = 'pnpm install --frozen-lockfile';
   assert.ok(pnpmSetup >= 0 && pnpmSetup < nshUiJob.steps.findIndex((step) => step.run === uiInstall),
     'the native desktop UI job needs pnpm before installing root dependencies');
   const nshUiRuns = nshUiJob.steps.map((step) => [step.run, step['working-directory']]);
