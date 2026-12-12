@@ -680,7 +680,7 @@ export function QrCodeView(props: QrCodeViewProps) {
 // --- Assistant avatar (the desktop's AssistantAvatar) ---
 
 const DEFAULT_CHARACTER: CharacterId = "robot-04";
-const DEFAULT_ASSISTANT_AVATAR = "joystick-ink-mint";
+export const DEFAULT_ASSISTANT_AVATAR = "joystick-ink-mint";
 export const ASSISTANT_AVATAR_PRESETS = characterIds.map(id =>
   id === DEFAULT_CHARACTER ? DEFAULT_ASSISTANT_AVATAR : id,
 );
