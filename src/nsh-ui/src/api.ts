@@ -142,8 +142,6 @@ export interface TerminalSession {
 
 export const getOpenedWorkspaces = () => invokeCommand<WorkspaceRecord[]>("get_opened_workspaces");
 
-export const getRecentWorkspaces = () => invokeCommand<WorkspaceRecord[]>("get_recent_workspaces");
-
 /**
  * The host's workspace navigator (view models, wave 4): opened and recent lists
  * already deduplicated, and the workspace a surface should show. `selection`
@@ -162,8 +160,8 @@ export interface WorkspaceNavigatorView {
 export const getWorkspaceNavigator = (selectedId: string | null) =>
   invokeCommand<WorkspaceNavigatorView>("get_workspace_navigator", selectedId ? { selectedId } : {});
 
-export const openWorkspace = (rootPath: string) =>
-  invokeCommand<WorkspaceRecord>("open_workspace", { path: rootPath });
+export const openWorkspace = (rootPath: string, route?: InvokeCommandOptions) =>
+  invokeCommand<WorkspaceRecord>("open_workspace", { path: rootPath }, route);
 
 export const setActiveWorkspace = (workspaceId: string) =>
   invokeCommand<unknown>("set_active_workspace", { workspaceId });
@@ -179,8 +177,8 @@ export const openWorkspaceById = (record: { id: string }) =>
 export const removeRecentWorkspace = (workspaceId: string) =>
   invokeCommand<unknown>("remove_recent_workspace", { workspaceId });
 
-export const updateWorkspaceInfo = (workspaceId: string, name: string) =>
-  invokeCommand<WorkspaceRecord>("update_workspace_info", { workspaceId, name });
+export const updateWorkspaceInfo = (workspaceId: string, name: string, route?: InvokeCommandOptions) =>
+  invokeCommand<WorkspaceRecord>("update_workspace_info", { workspaceId, name }, route);
 
 export const revealInExplorer = (path: string, workspaceId?: string, route?: InvokeCommandOptions) =>
   invokeCommand<unknown>("reveal_in_explorer", {

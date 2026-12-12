@@ -68,6 +68,8 @@ export interface InvokeCommandOptions {
    * a connection without the fleet layer.
    */
   target?: string | null;
+  /** A captured fleet route must never become a plain call after reconnect. */
+  requireFleet?: boolean;
 }
 
 type EventListener = (payload: unknown, meta: EventMeta) => void;
@@ -332,6 +334,8 @@ async function runCommand<T>(
       deviceContext: fleetDeviceContext,
     });
     if (route) return (await invokeOn(connection, route.command, route.args, false, action)) as T;
+  } else if (options?.requireFleet && options.target) {
+    throw new Error(`fleet_device_offline: ${options.target} (device_network_off)`);
   }
   return (await invokeOn(connection, action, args, positional, action)) as T;
 }

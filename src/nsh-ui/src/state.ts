@@ -1405,8 +1405,12 @@ export async function forgetRecentWorkspace(workspaceId: string): Promise<void> 
 export async function renameWorkspace(workspaceId: string, name: string): Promise<void> {
   const next = name.trim();
   if (!workspaceId || !next) return;
+  const deviceId = deviceContext();
+  const connection = backendConnection();
   await runStep(async () => {
-    const updated = await updateWorkspaceInfo(workspaceId, next);
+    const route = deviceId ? { target: deviceId, requireFleet: true } : undefined;
+    const updated = await updateWorkspaceInfo(workspaceId, next, route);
+    if (connection !== backendConnection() || deviceId !== deviceContext()) return;
     workspaces.update(current =>
       current.map(item =>
         item.id === workspaceId ? { ...item, ...(updated ?? {}), name: updated?.name ?? next } : item,
@@ -1483,48 +1487,59 @@ export function selectWorkspace(
   if (options?.loadSessions !== false) void loadSessions();
 }
 
-export async function openPathWorkspace(rootPath: string): Promise<void> {
-  const trimmed = rootPath.trim();
-  if (!trimmed) return;
-  await runStep(async () => {
-    const record = await openWorkspace(trimmed);
-    await loadWorkspaces();
-    if (record?.id) {
-      if (!workspaces().some(item => item.id === record.id)) {
-        workspaces.update(current => insertWorkspaceRecord(current, record));
-      }
-      selectWorkspace(record.id);
-    }
-  });
+/** A new workspace may finish opening after the navigator moved to another device. */
+export async function selectOpenedWorkspace(record: WorkspaceRecord, deviceId: string): Promise<void> {
+  if (!record?.id) throw new Error(tr("workspace.directoryUnavailable"));
+  await loadWorkspaces();
+  if (deviceId && (!fleetActive() || !fleetDeviceById(deviceId))) throw new Error(tr("error.peerOffline"));
+  const switchingDevice = deviceId !== deviceContext();
+  if (switchingDevice) {
+    selectWorkspace(record.id, { deviceId });
+    if (deviceContext() !== deviceId) throw new Error(tr("workspace.directoryUnavailable"));
+  }
+  if (!workspaces().some(item => item.id === record.id)) {
+    workspaces.update(current => insertWorkspaceRecord(current, record));
+  }
+  if (!switchingDevice) selectWorkspace(record.id, { deviceId });
 }
 
-export async function closeWorkspace(workspaceId: string): Promise<void> {
+export async function openPathWorkspace(rootPath: string, deviceId = deviceContext()): Promise<void> {
+  const trimmed = rootPath.trim();
+  if (!trimmed) return;
+  const record = await openWorkspace(trimmed, deviceId ? { target: deviceId, requireFleet: true } : undefined);
+  await selectOpenedWorkspace(record, deviceId);
+}
+
+export async function closeWorkspace(workspaceId: string, deviceId = deviceContext()): Promise<void> {
   if (!workspaceId) return;
+  const connection = backendConnection();
   await runStep(async () => {
-    await invokeCommand<unknown>("close_workspace", { workspaceId });
+    const route = deviceId ? { target: deviceId, requireFleet: true } : undefined;
+    await invokeCommand<unknown>("close_workspace", { workspaceId }, route);
+    if (connection !== backendConnection()) return;
+    secondaryPaneBridge?.clearIfMatches({ workspaceId, deviceId });
+    if (deviceId) {
+      await refreshFleetNavigator();
+      // The sidebar can close a background workspace. Another device can
+      // also have become active while the close or navigator read was in flight.
+      if (connection !== backendConnection() || deviceId !== deviceContext()) return;
+    }
     const closed = workspaces().find(item => item.id === workspaceId);
     const remaining = workspaces().filter(item => item.id !== workspaceId);
-    workspaces.set(remaining);
-    // The host keeps a closed workspace in its recent list; mirror it until the next read.
-    if (closed && !recentWorkspaces().some(item => item.id === workspaceId)) {
+    if (closed) workspaces.set(remaining);
+    // Only the single-host navigator has a separate recent list.
+    if (!deviceId && closed && !recentWorkspaces().some(item => item.id === workspaceId)) {
       recentWorkspaces.update(current => [closed, ...current]);
     }
     if (activeWorkspaceId() === workspaceId) {
       const next = remaining.find(item => !item.directoryUnavailable);
-      setActiveWorkspaceKey(null);
-      setActiveSession(null);
-      primaryTranscriptWindow.reset();
-      sessions.set([]);
-      sessionCursor.set(null);
-      runningTurnId.set(null);
-      clearPendingTurn();
-      clearStreamedText();
-      notifyWorkspaceChanged();
       if (next) {
-        selectWorkspace(next.id);
+        selectWorkspace(next.id, { deviceId });
+      } else {
+        if (deviceId) selectedDevice.set(deviceId);
+        clearWorkspaceSelection();
       }
     }
-    secondaryPaneBridge?.clearIfMatches({ workspaceId });
   });
 }
 

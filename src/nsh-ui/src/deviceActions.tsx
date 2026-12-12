@@ -56,8 +56,9 @@ export function deviceCanCreateWorkspace(node: DeviceTreeNode): { allowed: boole
 
 /** Opens the new-workspace sheet (folder, SSH, container, WSL) on the device. */
 export async function newWorkspaceOn(node: DeviceTreeNode): Promise<void> {
+  const deviceId = fleetActive() ? node.deviceId : "";
   await onDevice(node);
-  await openNewWorkspaceModal();
+  await openNewWorkspaceModal({ deviceId });
 }
 
 async function newTerminalOn(node: DeviceTreeNode): Promise<void> {
@@ -131,7 +132,7 @@ export function deviceMenuItems(node: DeviceTreeNode): DropdownMenuItem[] {
       icon: "server",
       accessibilityLabel: `device-ssh-${id}`,
       disabled: unreachable,
-      onSelect: () => void openSshConnectionModal(undefined, { deviceId: node.deviceId }),
+      onSelect: () => void openSshConnectionModal(undefined, { deviceId: fleetActive() ? node.deviceId : "" }),
     },
   );
   if (!controllerPort() && !compactLayout()) {

@@ -30,7 +30,6 @@ import {
   remoteWorkspaceAliasOf,
 } from "../sshRemoteStore";
 import {
-  activeWorkspaceId,
   closeWorkspace,
   deviceContext,
   loadWorkspaces,
@@ -160,20 +159,11 @@ async function rename(target: WorkspaceActionTarget, name: string): Promise<bool
 async function close(target: WorkspaceActionTarget): Promise<void> {
   try {
     const record = loadedRecord(target);
-    const isRemote = isRemoteKind(target.kind, record);
-    if (record && (record.connectionId || isRemote)) {
-      await closeWorkspaceRecord(target.workspaceId);
-    } else if (record) {
-      await closeWorkspace(target.workspaceId);
-      if (fleetActive()) await refreshFleetNavigator();
+    const deviceId = fleetActive() ? target.deviceId : "";
+    if (record && (record.connectionId || isRemoteKind(target.kind, record))) {
+      await closeWorkspaceRecord(target.workspaceId, deviceId);
     } else {
-      await invokeCommand<unknown>("close_workspace", { workspaceId: target.workspaceId }, routeOptions(target));
-      if (fleetActive()) {
-        await refreshFleetNavigator();
-      }
-      if (activeWorkspaceId() === target.workspaceId) {
-        await loadWorkspaces();
-      }
+      await closeWorkspace(target.workspaceId, deviceId);
     }
   } catch (error) {
     pushToast(errorText(error), "error");
@@ -249,7 +239,9 @@ export function workspaceMenuItems(target: WorkspaceActionTarget): DropdownMenuI
       accessibilityLabel: `workspace-menu-browse-files-${key}`,
       onSelect: () => {
         focus(target);
-        openInAuxPane("files");
+        // A sidebar selection changes the primary workspace. Drop any
+        // pending file path from a previously pinned secondary explorer.
+        openInAuxPane("files", null, 0);
       },
     },
     {

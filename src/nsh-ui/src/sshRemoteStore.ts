@@ -12,7 +12,7 @@
 
 import { isCommandUnavailable } from "./hostCommands";
 import { computed, signal } from "nsh";
-import { getRecentWorkspaces, type WorkspaceRecord } from "./api";
+import type { WorkspaceRecord } from "./api";
 import { fleetActive, invokeCommand, invokeRawCommand, listenEvent, pickLocalDirectory } from "./bridge";
 import { fleetDeviceById, refreshFleetNavigator } from "./fleetStore";
 import { localizeHostError, tr } from "./i18n";
@@ -28,7 +28,7 @@ import {
   navigateScene,
   onWorkspaceChanged,
   openPathWorkspace,
-  selectDeviceContext,
+  selectOpenedWorkspace,
   selectWorkspace,
   workspaces,
 } from "./state";
@@ -311,6 +311,7 @@ export interface OpenHostFileBrowserOptions {
 }
 
 export interface OpenNewWorkspaceOptions {
+  deviceId?: string;
   step?: "choice" | "project";
   showAssistantChoice?: boolean;
 }
@@ -319,6 +320,7 @@ export interface WorkspaceSourceOption {
   id: string;
   label: string;
   description: string;
+  disabled?: boolean;
   target: WorkspaceConnectionTarget;
   connection?: SavedConnection;
   sshConfigEntry?: SSHConfigEntry;
@@ -517,10 +519,10 @@ export function savedConnectionTarget(connection: SavedConnection): WorkspaceCon
   return "ssh";
 }
 
-export function sameWorkspaceSource(left: WorkspaceSource, right: WorkspaceSource): boolean {
-  const a = workspaceSourceCoordinates(left);
-  const b = workspaceSourceCoordinates(right);
-  return a.location === b.location && a.environment === b.environment;
+export function dockerContainerUnavailable(container: DockerContainerInfo): boolean {
+  // A stopped container appears in docker ps -a, but cannot accept docker exec.
+  // Hosts that omit state can still report usability on connect.
+  return Boolean(container.state && container.state !== "running");
 }
 
 export function savedConnectionConfig(connection: SavedConnection): SSHConnectionConfig {
@@ -647,12 +649,16 @@ export const authPromptOpen = signal<boolean>(false);
 // A sidebar menu can open on a device other than the selected session's.
 // Pin each dialog to its opener. Connection ids are unique only on that device.
 const sshModalDevice = signal("");
-export const sshDeviceId = computed(() => sshConnectionModalOpen() ? sshModalDevice() : deviceContext());
+export const newWorkspaceDeviceId = signal("");
+export const sshDeviceId = computed(() =>
+  sshConnectionModalOpen() ? sshModalDevice() : newWorkspaceModalOpen() ? newWorkspaceDeviceId() : deviceContext(),
+);
 export const authPromptDevice = signal("");
 let portForwardDevice = "";
+let portForwardRevision = 0;
 
 function deviceRoute(deviceId: string) {
-  return deviceId ? { target: deviceId } : undefined;
+  return deviceId ? { target: deviceId, requireFleet: true } : undefined;
 }
 
 function connectionKey(deviceId: string, connectionId: string): string {
@@ -800,7 +806,6 @@ export const newWorkspaceLocalPathInput = signal<string>("");
 export const newWorkspaceSelectedHostId = signal<string | null>(null);
 export const newWorkspaceSelectedEnvId = signal<string | null>(null);
 export const newWorkspaceConnectedRemote = signal<ProjectFolder["remote"] | null>(null);
-export const newWorkspaceRecentLocal = signal<WorkspaceRecord[]>([]);
 export const newWorkspaceBusy = signal<boolean>(false);
 export const newWorkspaceError = signal<string>("");
 export const workspaceDockerScan = createDockerScan();
@@ -815,7 +820,7 @@ export const filteredSavedConnections = computed<SavedConnection[]>(() => {
   const target = sshTargetType();
   const query = sshSavedSearch().trim().toLowerCase();
   return savedConnections().filter(conn => {
-    if (!sameWorkspaceSource(savedConnectionTarget(conn), target)) return false;
+    if (savedConnectionTarget(conn) !== target) return false;
     if (!query) return true;
     return (
       conn.name.toLowerCase().includes(query) ||
@@ -959,19 +964,28 @@ export function setSshFormField<K extends keyof SshFormState>(field: K, value: S
   }
 }
 
-export function beginNewSshConnection(): void {
+function resetSshDraft(): void {
   clearConfigLookupTimer();
   sshEditingProfile.set(null);
+  sshSelectedConnectionId.set(null);
+  sshContainerHost.set(null);
   sshMatchedConfigHost.set("");
   sshAliasCustomized.set(false);
   sshConfigSearch.set("");
   sshForm.set(createEmptySshForm());
-  if (sshTargetType() === "localDocker") void loadLocalDockerContainers();
-  else connectionDockerScan.reset();
+  connectionDockerScan.reset();
   sshShowAdvanced.set(false);
+  sshShowPassword.set(false);
+  sshShowPassphrase.set(false);
   connectionTestReport.set(null);
   sshError.set("");
   sshNotice.set("");
+}
+
+export function beginNewSshConnection(): void {
+  resetSshDraft();
+  if (sshTargetType() === "localDocker") void loadLocalDockerContainers();
+  if (sshTargetType() === "wsl") void loadWslDistributions();
   sshConnectionView.set("new");
 }
 
@@ -983,16 +997,15 @@ export function returnToSavedSshConnections(): void {
 }
 
 export function setSshTargetType(target: WorkspaceConnectionTarget): void {
-  const previous = sshTargetType();
+  if (sshTargetType() === target || sshConnecting()) return;
+  // Switching transport starts a separate draft. Reusing an edited SSH id
+  // would replace that profile when a Docker or WSL connection is saved.
+  sshModalRevision++;
+  sshTesting.set(false);
+  resetSshDraft();
+  sshSavedSearch.set("");
   sshTargetType.set(target);
-  if (!sameWorkspaceSource(previous, target)) {
-    sshConnectionView.set("saved");
-    sshSelectedConnectionId.set(null);
-  }
-  connectionTestReport.set(null);
-  connectionDockerScan.reset();
-  sshError.set("");
-  sshNotice.set("");
+  sshConnectionView.set("saved");
 
   if (target === "wsl") {
     void loadWslDistributions();
@@ -1239,14 +1252,12 @@ export async function loadSshConfigHosts(): Promise<SSHConfigEntry[]> {
 }
 
 let wslRequest = 0;
-let wslDevice = "";
 
 export async function loadWslDistributions(): Promise<WslDistributions | null> {
   const request = ++wslRequest;
   const device = sshDeviceId();
   const current = () => request === wslRequest && device === sshDeviceId();
-  if (device !== wslDevice) wslDistributions.set(null);
-  wslDevice = device;
+  wslDistributions.set(null);
   wslLoading.set(true);
   wslError.set("");
   try {
@@ -1291,6 +1302,7 @@ function buildLocalDockerDiscoveryConfig(dockerPath = "docker"): SSHConnectionCo
 // another host invalidates both the suggestions and any pending diagnostic.
 function createDockerScan() {
   let revision = 0;
+  const localPath = signal<string | null>(null);
   const draft = signal<{ owner: string; password: string; username: string } | null>(null);
   const authRejected = signal(false);
   const containers = signal<DockerContainerInfo[]>([]);
@@ -1301,6 +1313,7 @@ function createDockerScan() {
 
   function clearResults() {
     revision++;
+    localPath.set(null);
     containers.set([]);
     loading.set(false);
     error.set("");
@@ -1347,6 +1360,7 @@ function createDockerScan() {
     try {
       const target = await config;
       if (!target || !current()) return;
+      if (target.container?.local) localPath.set(target.container.dockerPath || "docker");
       const list = await invokeRawCommand<DockerContainerInfo[]>("ssh_list_docker_containers", { config: target }, deviceRoute(device));
       if (!current()) return;
       const rows = Array.isArray(list) ? list : [];
@@ -1362,13 +1376,26 @@ function createDockerScan() {
     }
   }
   return {
-    containers, hint, loading, authRejected, credentials, editCredentials, hostConfig,
+    containers, localPath, hint, loading, authRejected, credentials, editCredentials, hostConfig,
     offerPasswordOnAuthError, clearResults, reset, scan,
   };
 }
 
-function loadLocalDockerContainers() {
+export function loadLocalDockerContainers() {
   return connectionDockerScan.scan(buildLocalDockerDiscoveryConfig(sshForm().dockerPath.trim() || "docker"));
+}
+
+/** Profiles remain editable if Docker or WSL is absent. A discovery on the
+ * default CLI says nothing about a profile configured for a different CLI. */
+export function savedEnvironmentUnavailable(conn: SavedConnection): boolean {
+  if (conn.wsl) {
+    const info = wslDistributions();
+    return !info?.supported || !info.distributions.includes(conn.wsl.distribution);
+  }
+  const target = conn.container;
+  if (!target?.local || connectionDockerScan.localPath() !== (target.dockerPath || "docker")) return false;
+  const live = connectionDockerScan.containers().find(c => c.name === target.name || c.id === target.name);
+  return !live || dockerContainerUnavailable(live);
 }
 
 export function discoverDockerContainers(config?: SSHConnectionConfig) {
@@ -1990,9 +2017,8 @@ export async function disconnectSsh(connectionId: string, deviceId = sshDeviceId
 // Remote File Browser & Remote Workspace Open/Close
 // ============================================================================
 
-function browserHostRoute(): { target: string } | undefined {
-  const target = browserTargetDeviceId();
-  return fleetActive() && target ? { target } : undefined;
+function browserHostRoute() {
+  return deviceRoute(browserTargetDeviceId() ?? "");
 }
 
 function normalizeHostDirectoryEntries(raw: unknown): RemoteFileEntry[] {
@@ -2307,6 +2333,7 @@ export async function openRemoteWorkspace(
     }
 
     await loadWorkspaces();
+    if (deviceId && !fleetDeviceById(deviceId)) throw new Error(tr("error.peerOffline"));
     if (fleetActive()) {
       // Only opening a folder changes the selected workspace. Never insert a
       // peer record into the previous device's list, even for matching ids.
@@ -2331,8 +2358,7 @@ export async function openRemoteWorkspace(
           ws.workspaceKind === "remote" &&
           ws.connectionId === connectionId &&
           normalizeRemotePath(ws.rootPath) === normalizedPath,
-      ) ??
-      workspaces().find(ws => normalizeRemotePath(ws.rootPath) === normalizedPath);
+      );
 
     if (matched) {
       selectWorkspace(matched.id);
@@ -2352,7 +2378,10 @@ export async function openRemoteWorkspace(
     newWorkspaceModalOpen.set(false);
     return true;
   } catch (error) {
-    browserError.set(errorMessage(error));
+    // New Workspace can open a picked or newly created folder after the
+    // browser has closed. Surface the failure in the dialog still on screen.
+    const destination = newWorkspaceModalOpen() && !remoteFileBrowserOpen() ? newWorkspaceError : browserError;
+    destination.set(errorMessage(error));
     return false;
   } finally {
     browserBusy.set(false);
@@ -2361,13 +2390,21 @@ export async function openRemoteWorkspace(
 
 export async function confirmRemoteWorkspaceRebind(): Promise<boolean> {
   const pending = browserPendingRebind();
-  if (!pending) return false;
-  return openRemoteWorkspace(pending.connectionId, pending.remotePath, {
-    deviceId: pending.deviceId,
-    connectionName: pending.connectionName,
-    sshHost: pending.sshHost,
-    rebindConnection: true,
-  });
+  if (!pending || browserBusy()) return false;
+  const fromWorkspace = newWorkspaceModalOpen() && !remoteFileBrowserOpen();
+  if (fromWorkspace) newWorkspaceBusy.set(true);
+  try {
+    const opened = await openRemoteWorkspace(pending.connectionId, pending.remotePath, {
+      deviceId: pending.deviceId,
+      connectionName: pending.connectionName,
+      sshHost: pending.sshHost,
+      rebindConnection: true,
+    });
+    if (opened && fromWorkspace) navigateScene("sessions");
+    return opened;
+  } finally {
+    if (fromWorkspace) newWorkspaceBusy.set(false);
+  }
 }
 
 export function cancelRemoteWorkspaceRebind(): void {
@@ -2397,10 +2434,7 @@ export async function confirmBrowserSelection(): Promise<void> {
     browserBusy.set(true);
     browserError.set("");
     try {
-      if (fleetActive() && target && target !== deviceContext()) {
-        await selectDeviceContext(target);
-      }
-      await openPathWorkspace(chosen);
+      await openPathWorkspace(chosen, target ?? deviceContext());
       remoteFileBrowserOpen.set(false);
       newWorkspaceModalOpen.set(false);
       navigateScene("sessions");
@@ -2433,9 +2467,13 @@ export async function confirmBrowserSelection(): Promise<void> {
   });
 }
 
-export async function closeWorkspaceRecord(workspaceId: string): Promise<void> {
+export async function closeWorkspaceRecord(workspaceId: string, deviceId = deviceContext()): Promise<void> {
   const target = workspaces().find(ws => ws.id === workspaceId);
-  await closeWorkspace(workspaceId);
+  await closeWorkspace(workspaceId, deviceId);
+  // Fleet hosts already reconcile their active context in close_workspace.
+  // remote_close_workspace clears it unconditionally, including a newly
+  // activated workspace, so keep this extra call on the legacy path only.
+  if (deviceId) return;
   if (target?.workspaceKind === "remote") {
     const currentRemote = activeRemoteWorkspace();
     if (!currentRemote || currentRemote.workspaceId === workspaceId) {
@@ -2443,11 +2481,7 @@ export async function closeWorkspaceRecord(workspaceId: string): Promise<void> {
       activeRemoteWorkspace.set(null);
     }
   }
-  if (fleetActive()) {
-    await refreshFleetNavigator();
-  } else {
-    await loadWorkspaces();
-  }
+  await loadWorkspaces();
 }
 
 export async function closeCurrentRemoteWorkspace(): Promise<void> {
@@ -2529,6 +2563,7 @@ export async function detectRemoteListeningPorts(
 }
 
 export async function startPortForward(request: PortForwardRequest): Promise<PortForward | null> {
+  const revision = portForwardRevision;
   portForwardError.set("");
   const labelText = (request.label ?? request.description ?? "").trim() || undefined;
   const payload: Record<string, unknown> = {
@@ -2541,10 +2576,11 @@ export async function startPortForward(request: PortForwardRequest): Promise<Por
   };
   try {
     const forward = await invokeCommand<PortForward>("ssh_start_port_forward", payload, deviceRoute(portForwardDevice));
+    if (revision !== portForwardRevision) return null;
     await loadPortForwards(request.connectionId);
-    return forward;
+    return revision === portForwardRevision ? forward : null;
   } catch (error) {
-    portForwardError.set(errorMessage(error));
+    if (revision === portForwardRevision) portForwardError.set(errorMessage(error));
     return null;
   }
 }
@@ -2574,6 +2610,7 @@ export async function submitPortForwardForm(): Promise<boolean> {
     localPort = parsedLocal;
   }
 
+  const revision = portForwardRevision;
   portForwardSubmitting.set(true);
   try {
     const created = await startPortForward({
@@ -2585,7 +2622,7 @@ export async function submitPortForwardForm(): Promise<boolean> {
       description: portForwardDescription().trim() || undefined,
       label: portForwardDescription().trim() || undefined,
     });
-    if (created) {
+    if (created && revision === portForwardRevision) {
       portForwardRemotePort.set("");
       portForwardLocalPort.set("");
       portForwardDescription.set("");
@@ -2593,13 +2630,14 @@ export async function submitPortForwardForm(): Promise<boolean> {
     }
     return false;
   } finally {
-    portForwardSubmitting.set(false);
+    if (revision === portForwardRevision) portForwardSubmitting.set(false);
   }
 }
 
 export async function forwardDetectedPort(port: RemoteListeningPort): Promise<void> {
   const connectionId = portForwardConnectionId();
   if (!connectionId || portForwardBusyPort() !== null) return;
+  const revision = portForwardRevision;
   portForwardBusyPort.set(port.port);
   try {
     await startPortForward({
@@ -2611,18 +2649,19 @@ export async function forwardDetectedPort(port: RemoteListeningPort): Promise<vo
       description: port.process ?? undefined,
     });
   } finally {
-    portForwardBusyPort.set(null);
+    if (revision === portForwardRevision) portForwardBusyPort.set(null);
   }
 }
 
 export async function stopPortForward(forwardId: string): Promise<void> {
+  const revision = portForwardRevision;
   const connectionId = portForwardConnectionId();
   portForwardError.set("");
   try {
     await invokeRawCommand<void>("ssh_stop_port_forward", { forwardId }, deviceRoute(portForwardDevice));
-    if (connectionId) await loadPortForwards(connectionId);
+    if (revision === portForwardRevision && connectionId) await loadPortForwards(connectionId);
   } catch (error) {
-    portForwardError.set(errorMessage(error));
+    if (revision === portForwardRevision) portForwardError.set(errorMessage(error));
   }
 }
 
@@ -2669,6 +2708,12 @@ export function selectNewWorkspaceHostOption(optionId: string | null): void {
 }
 
 export function loadNewWorkspaceEnvironmentContainers(target: "localDocker" | "remoteDocker") {
+  // An explicit rescan can replace or remove the selected environment.
+  if (newWorkspaceSelectedEnvId()) {
+    newWorkspaceSelectedEnvId.set(null);
+    newWorkspaceConnectedRemote.set(null);
+    newWorkspaceFolders.set([]);
+  }
   if (target === "localDocker") return workspaceDockerScan.scan(buildLocalDockerDiscoveryConfig());
   const host = newWorkspaceDockerHost();
   if (!host) return;
@@ -2727,16 +2772,20 @@ export const newWorkspaceDockerHost = computed<SavedConnection | undefined>(() =
       ? { type: "PrivateKey", keyPath: entry.identityFile, certificatePath: entry.certificateFile }
       : entry.agent ? { type: "Agent" } : { type: "Password" },
     proxyJump: entry.proxyJump,
+    proxyCommand: entry.proxyCommand,
   };
 });
 
 export const newWorkspaceEnvOptions = computed<WorkspaceSourceOption[]>(() => {
   const source = newWorkspaceSource();
   if (source === "host" || source === "ssh") return [];
-  const saved = savedConnections().filter(conn =>
-    sameWorkspaceSource(savedConnectionTarget(conn), source),
-  );
+  // A saved profile supplies an alias and options, never proof that this
+  // device (or the selected SSH host) actually has that environment.
+  const profiles = savedConnections().filter(conn => savedConnectionTarget(conn) === source);
   if (source === "wsl") {
+    const dists = wslDistributions();
+    if (!dists?.supported) return [];
+    const saved = profiles.filter(conn => conn.wsl && dists.distributions.includes(conn.wsl.distribution));
     const out: WorkspaceSourceOption[] = saved.map(conn => ({
       id: conn.id,
       label: conn.name,
@@ -2746,28 +2795,25 @@ export const newWorkspaceEnvOptions = computed<WorkspaceSourceOption[]>(() => {
       savedConnectionId: conn.id,
       sourceKind: "saved",
     }));
-    const dists = wslDistributions();
-    if (dists?.supported) {
-      for (const dist of dists.distributions) {
-        if (saved.some(c => c.wsl?.distribution === dist && !c.wsl?.user)) continue;
-        const id = `wsl-${encodeURIComponent(dist)}@`;
-        out.push({
+    for (const dist of dists.distributions) {
+      if (saved.some(c => c.wsl?.distribution === dist && !c.wsl?.user)) continue;
+      const id = `wsl-${encodeURIComponent(dist)}@`;
+      out.push({
+        id,
+        label: dist,
+        description: "WSL distribution",
+        target: "wsl",
+        connection: {
           id,
-          label: dist,
-          description: "WSL distribution",
-          target: "wsl",
-          connection: {
-            id,
-            name: `WSL · ${dist}`,
-            host: "wsl.invalid",
-            port: 0,
-            username: "",
-            authType: { type: "PrivateKey", keyPath: "" },
-            wsl: { distribution: dist },
-          },
-          sourceKind: "discovered",
-        });
-      }
+          name: `WSL · ${dist}`,
+          host: "wsl.invalid",
+          port: 0,
+          username: "",
+          authType: { type: "PrivateKey", keyPath: "" },
+          wsl: { distribution: dist },
+        },
+        sourceKind: "discovered",
+      });
     }
     return out;
   }
@@ -2775,22 +2821,29 @@ export const newWorkspaceEnvOptions = computed<WorkspaceSourceOption[]>(() => {
   const hostConn = source === "remoteDocker" ? newWorkspaceDockerHost() : undefined;
   if (source === "remoteDocker" && !hostConn) return [];
   const username = hostConn ? workspaceDockerScan.credentials(hostConn).username.trim() : "docker";
-  const filteredSaved = hostConn
-    ? saved.filter(conn => conn.host === hostConn.host && conn.port === hostConn.port && conn.username === username)
-    : saved;
-
-  const out: WorkspaceSourceOption[] = filteredSaved.map(conn => ({
-    id: conn.id,
-    label: conn.name,
-    description: conn.container?.name || "",
-    target: source,
-    connection: conn,
-    savedConnectionId: conn.id,
-    sourceKind: "saved",
-  }));
-
-  for (const container of workspaceDockerScan.containers()) {
-    if (filteredSaved.some(c => c.container?.name === container.name)) continue;
+  const containers = workspaceDockerScan.containers();
+  const byName = new Map(containers.map(container => [container.name, container]));
+  const savedNames = new Set<string>();
+  const out: WorkspaceSourceOption[] = [];
+  for (const conn of profiles) {
+    const container = conn.container && byName.get(conn.container.name);
+    if (!container) continue;
+    if (hostConn && (conn.host !== hostConn.host || conn.port !== hostConn.port || conn.username !== username ||
+        conn.proxyJump !== hostConn.proxyJump || conn.proxyCommand !== hostConn.proxyCommand)) continue;
+    savedNames.add(container.name);
+    out.push({
+      id: conn.id,
+      label: conn.name,
+      description: [container.name, container.state].filter(Boolean).join(" · "),
+      disabled: dockerContainerUnavailable(container),
+      target: source,
+      connection: conn,
+      savedConnectionId: conn.id,
+      sourceKind: "saved",
+    });
+  }
+  for (const container of containers) {
+    if (savedNames.has(container.name)) continue;
     const id = hostConn
       ? remoteDockerProfileId(hostConn, username, container.name)
       : `docker-local-${container.name}`;
@@ -2798,6 +2851,7 @@ export const newWorkspaceEnvOptions = computed<WorkspaceSourceOption[]>(() => {
       id,
       label: container.name,
       description: `${container.image} · ${container.state}`,
+      disabled: dockerContainerUnavailable(container),
       target: source,
       connection: {
         ...(hostConn || {
@@ -2826,7 +2880,7 @@ export const newWorkspaceEnvOptions = computed<WorkspaceSourceOption[]>(() => {
 async function connectSourceOptionForNewWorkspace(
   source: WorkspaceConnectionTarget,
 ): Promise<NonNullable<ProjectFolder["remote"]> | null> {
-  const deviceId = deviceContext();
+  const deviceId = newWorkspaceDeviceId();
   const existingRemote = newWorkspaceConnectedRemote();
   if (existingRemote) return existingRemote;
 
@@ -2835,6 +2889,7 @@ async function connectSourceOptionForNewWorkspace(
       ? newWorkspaceHostOptions().find(o => o.id === newWorkspaceSelectedHostId())
       : newWorkspaceEnvOptions().find(o => o.id === newWorkspaceSelectedEnvId());
 
+  if (option?.disabled) return null;
   if (option?.connection && (option.connection.username !== "" || option.connection.wsl || option.connection.container?.local)) {
     try {
       const config = savedConnectionConfig(option.connection);
@@ -2894,6 +2949,7 @@ async function connectSourceOptionForNewWorkspace(
 
   return new Promise<NonNullable<ProjectFolder["remote"]> | null>(resolve => {
     void openSshConnectionModal(option?.connection?.id, {
+      deviceId,
       targetType: source,
       fixedSource: true,
       browseAfterConnect: false,
@@ -2961,7 +3017,9 @@ export async function pickDirectoryForDevice(options: {
 /** Picks a folder on the target device (native picker locally; host browser on peers/web/phone). */
 export async function pickLocalFolderForNewWorkspace(title: string): Promise<void> {
   try {
+    if (newWorkspaceDeviceId() && !fleetActive()) throw new Error(tr("error.peerOffline"));
     await pickDirectoryForDevice({
+      deviceId: newWorkspaceDeviceId(),
       title,
       initialPath: newWorkspaceLocalPathInput().trim() || undefined,
       onSelect: picked => {
@@ -2983,6 +3041,7 @@ export function removeNewWorkspaceFolder(folder: ProjectFolder): void {
 }
 
 export async function browseFolderForNewWorkspace(): Promise<void> {
+  const deviceId = newWorkspaceDeviceId();
   const source = newWorkspaceSource();
   newWorkspaceError.set("");
   if (source === "host") {
@@ -2997,12 +3056,13 @@ export async function browseFolderForNewWorkspace(): Promise<void> {
     if (!remote) return;
 
     const probedInfo =
-      serverInfos()[connectionKey(deviceContext(), remote.connectionId)] ?? (await refreshSshServerInfo(remote.connectionId));
+      serverInfos()[connectionKey(deviceId, remote.connectionId)] ?? (await refreshSshServerInfo(remote.connectionId, deviceId));
     const initialPath =
       newWorkspaceFolders().at(-1)?.path ||
       (probedInfo?.homeDir?.trim() ? normalizeRemotePath(probedInfo.homeDir) : "/tmp");
 
     await openRemoteFileBrowser(remote.connectionId, initialPath, {
+      deviceId,
       homePath: initialPath,
       selectDirectoriesOnly: true,
       connectionName: remote.connectionName,
@@ -3022,19 +3082,14 @@ export async function browseFolderForNewWorkspace(): Promise<void> {
 
 export async function createAssistantFromNewWorkspace(): Promise<boolean> {
   if (newWorkspaceBusy()) return false;
+  const deviceId = newWorkspaceDeviceId();
   newWorkspaceBusy.set(true);
   newWorkspaceError.set("");
   try {
-    const created = await invokeCommand<WorkspaceRecord>("create_assistant_workspace", {});
-    await loadWorkspaces();
+    const created = await invokeCommand<WorkspaceRecord>("create_assistant_workspace", {}, deviceRoute(deviceId));
+    await selectOpenedWorkspace(created, deviceId);
     if (fleetActive()) {
       void refreshFleetNavigator();
-    }
-    if (created?.id) {
-      if (!workspaces().some(w => w.id === created.id)) {
-        workspaces.update(current => insertWorkspaceRecord(current, created));
-      }
-      selectWorkspace(created.id);
     }
     navigateScene("assistants");
     newWorkspaceModalOpen.set(false);
@@ -3049,6 +3104,8 @@ export async function createAssistantFromNewWorkspace(): Promise<boolean> {
 
 export async function confirmNewWorkspace(): Promise<boolean> {
   if (newWorkspaceBusy()) return false;
+  const deviceId = newWorkspaceDeviceId();
+  const route = deviceRoute(deviceId);
   const source = newWorkspaceSource();
   const folders = newWorkspaceFolders();
   const name = newWorkspaceName().trim();
@@ -3069,6 +3126,7 @@ export async function confirmNewWorkspace(): Promise<boolean> {
     const primary = folders[0];
     if (primary?.remote) {
       const opened = await openRemoteWorkspace(primary.remote.connectionId, primary.path, {
+        deviceId,
         connectionName: primary.remote.connectionName,
         sshHost: primary.remote.sshHost,
       });
@@ -3079,7 +3137,7 @@ export async function confirmNewWorkspace(): Promise<boolean> {
     }
 
     if (primary) {
-      await openPathWorkspace(primary.path);
+      await openPathWorkspace(primary.path, deviceId);
       newWorkspaceModalOpen.set(false);
       navigateScene("sessions");
       return true;
@@ -3089,7 +3147,7 @@ export async function confirmNewWorkspace(): Promise<boolean> {
       const remote = await connectSourceOptionForNewWorkspace(source);
       if (!remote) return false;
       const info =
-        serverInfos()[connectionKey(deviceContext(), remote.connectionId)] ?? (await refreshSshServerInfo(remote.connectionId));
+        serverInfos()[connectionKey(deviceId, remote.connectionId)] ?? (await refreshSshServerInfo(remote.connectionId, deviceId));
       const home = info?.homeDir?.trim();
       if (!home || !home.startsWith("/")) {
         throw new Error("The remote host did not provide an absolute home directory.");
@@ -3102,8 +3160,9 @@ export async function confirmNewWorkspace(): Promise<boolean> {
         connectionId: remote.connectionId,
         path: projectPath,
         recursive: true,
-      });
+      }, route);
       const opened = await openRemoteWorkspace(remote.connectionId, projectPath, {
+        deviceId,
         connectionName: remote.connectionName,
         sshHost: remote.sshHost,
       });
@@ -3116,7 +3175,7 @@ export async function confirmNewWorkspace(): Promise<boolean> {
     // Local host empty workspace creation
     const pendingInput = newWorkspaceLocalPathInput().trim();
     if (pendingInput) {
-      await openPathWorkspace(pendingInput);
+      await openPathWorkspace(pendingInput, deviceId);
       newWorkspaceModalOpen.set(false);
       navigateScene("sessions");
       return true;
@@ -3125,14 +3184,15 @@ export async function confirmNewWorkspace(): Promise<boolean> {
     const sysInfo = await invokeCommand<{ home_dir?: string; homeDir?: string }>(
       "get_system_info",
       {},
-    ).catch(() => ({} as { home_dir?: string; homeDir?: string }));
+      route,
+    );
     const home = (sysInfo?.homeDir ?? sysInfo?.home_dir ?? "").replace(/\\/g, "/").trim();
     if (!home) {
       throw new Error("Enter a workspace folder path or provide a host home directory.");
     }
     const projectPath = `${home.replace(/\/+$/, "")}/${DEFAULT_PROJECT_SUBDIRECTORY}/${name}`;
-    await invokeCommand<unknown>("create_directory", { path: projectPath });
-    await openPathWorkspace(projectPath);
+    await invokeCommand<unknown>("create_directory", { path: projectPath, remoteConnectionId: "" }, route);
+    await openPathWorkspace(projectPath, deviceId);
     newWorkspaceModalOpen.set(false);
     return true;
   } catch (error) {
@@ -3149,6 +3209,7 @@ export async function confirmNewWorkspace(): Promise<boolean> {
 
 export async function openNewWorkspaceModal(options: OpenNewWorkspaceOptions = {}): Promise<void> {
   // The project form is the entry; the assistant is a secondary action on its footer.
+  newWorkspaceDeviceId.set(options.deviceId ?? deviceContext());
   newWorkspaceStep.set(options.step ?? "project");
   newWorkspaceShowAssistantChoice.set(options.showAssistantChoice ?? true);
   newWorkspaceSource.set("host");
@@ -3165,23 +3226,11 @@ export async function openNewWorkspaceModal(options: OpenNewWorkspaceOptions = {
   void loadSavedConnections();
   void loadSshConfigHosts();
   void loadWslDistributions();
-  try {
-    const recent = await getRecentWorkspaces();
-    const localOnly = (Array.isArray(recent) ? recent : []).filter(
-      ws =>
-        (ws.workspaceKind ?? "local").toLowerCase() !== "remote" &&
-        !ws.connectionId &&
-        (!ws.sshHost || ws.sshHost === "localhost") &&
-        ws.rootPath,
-    );
-    newWorkspaceRecentLocal.set(localOnly.slice(0, 5));
-  } catch {
-    newWorkspaceRecentLocal.set([]);
-  }
 }
 
 export function closeNewWorkspaceModal(): void {
   if (newWorkspaceBusy()) return;
+  cancelRemoteWorkspaceRebind();
   newWorkspaceModalOpen.set(false);
   workspaceDockerScan.reset();
   newWorkspaceError.set("");
@@ -3192,8 +3241,7 @@ export async function openSshConnectionModal(
   options: OpenSshConnectionOptions = {},
 ): Promise<void> {
   const revision = ++sshModalRevision;
-  clearConfigLookupTimer();
-  sshModalDevice.set(fleetActive() ? options.deviceId || deviceContext() : "");
+  sshModalDevice.set(options.deviceId ?? sshDeviceId());
   sshTesting.set(false);
   const abandoned = sshDismissCallback;
   sshDismissCallback = null;
@@ -3207,22 +3255,11 @@ export async function openSshConnectionModal(
   sshEditOnly.set(Boolean(options.edit));
   sshBrowseAfterConnect.set(options.browseAfterConnect ?? true);
   sshConfirmLabel.set(options.confirmLabel ?? "");
-  sshEditingProfile.set(null);
+  resetSshDraft();
   sshSelectedConnectionId.set(presetConnectionId ?? null);
   sshContainerHost.set(options.containerHost ?? null);
   sshConnectingId.set(null);
-  sshMatchedConfigHost.set("");
-  sshAliasCustomized.set(false);
   sshSavedSearch.set("");
-  sshConfigSearch.set("");
-  sshShowAdvanced.set(false);
-  sshShowPassword.set(false);
-  sshShowPassphrase.set(false);
-  sshError.set("");
-  sshNotice.set("");
-  connectionTestReport.set(null);
-  connectionDockerScan.reset();
-  sshForm.set(createEmptySshForm());
 
   const initialTarget = options.targetType ?? "ssh";
   if (options.containerHost && initialTarget === "remoteDocker") {
@@ -3260,9 +3297,7 @@ export async function openSshConnectionModal(
 
   if (initialTarget === "localDocker") void loadLocalDockerContainers();
   if (initialTarget === "wsl") void loadWslDistributions();
-  const matchingSaved = list.filter(conn =>
-    sameWorkspaceSource(savedConnectionTarget(conn), initialTarget),
-  );
+  const matchingSaved = list.filter(conn => savedConnectionTarget(conn) === initialTarget);
   sshConnectionView.set(
     matchingSaved.length > 0 && !options.edit && !options.startWithForm ? "saved" : "new",
   );
@@ -3373,7 +3408,7 @@ export async function openHostFileBrowser(
   remoteFileBrowserOpen.set(true);
 
   const openTicket = ++directoryRequestTicket;
-  const route = fleetActive() && target ? { target } : undefined;
+  const route = deviceRoute(target ?? "");
   const resolveHome = async (): Promise<string> => {
     try {
       const sysInfo = await invokeCommand<{ home_dir?: string; homeDir?: string }>(
@@ -3426,6 +3461,9 @@ export async function openPortForwardModal(
   deviceId = sshDeviceId(),
 ): Promise<void> {
   stopPortForwardPolling();
+  portForwardRevision++;
+  portForwardSubmitting.set(false);
+  portForwardBusyPort.set(null);
   portForwardDevice = deviceId;
   const saved = savedOn(deviceId).find(conn => conn.id === connectionId);
   portForwardConnectionId.set(connectionId);
@@ -3452,6 +3490,7 @@ export async function openPortForwardModal(
 
 export function closePortForwardModal(): void {
   stopPortForwardPolling();
+  portForwardRevision++;
   forwardListRequest++;
   listeningPortsRequest++;
   portForwardModalOpen.set(false);

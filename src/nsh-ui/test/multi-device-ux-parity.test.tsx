@@ -252,6 +252,110 @@ test("New Workspace on a peer device shows Browse, navigates the peer filesystem
   );
 });
 
+test("New Workspace keeps the Docker picker and typed host path on the original peer if it disappears", async () => {
+  const backend = createBackend();
+  const navigator = createPeerFleetNavigator();
+  const wire = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" }, navigator,
+  });
+  const baseInvoke = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = data => {
+    const action = asRecord(data).action;
+    if (action === "ssh_list_docker_containers" || action === "open_workspace") {
+      return wire.fleetCalls.at(-1)?.target === "dev-b"
+        ? { ok: false, error: "Peer workspace unavailable" }
+        : { ok: true, value: action === "open_workspace" ? { id: "local-workspace" } : [] };
+    }
+    return baseInvoke(data);
+  };
+  const app = await open(HARNESS, { ...DESKTOP, host: { handlers: wire.handlers } });
+  await app.waitFor("id:sidebar-device-row-dev-b");
+  await app.hover("id:sidebar-device-row-dev-b");
+  await app.press("sidebar-new-workspace-dev-b");
+  await app.waitFor("On Raing5Days_1");
+  await app.type("new-workspace-local-path", "/srv/peer-project");
+  navigator.devices.pop();
+  navigator.revision++;
+  await app.host.send("openbitfun.obpFrames", [JSON.stringify({
+    jsonrpc: "2.0", method: "event",
+    params: { seq: 1, event: "fleet://index-changed", payload: { revision: navigator.revision, deviceIds: ["dev-b"] } },
+  })]);
+  await app.waitFor("id:session-header >> text:Local task");
+  await app.press("new-workspace-env-mode");
+  await app.press("new-ws-env-container");
+  await app.waitUntil(() => wire.fleetCalls.some(call => call.command === "ssh_list_docker_containers"));
+  expect(wire.fleetCalls.find(call => call.command === "ssh_list_docker_containers")?.target).toBe("dev-b");
+  await app.press("new-workspace-env-mode");
+  await app.press("new-ws-env-system");
+  await app.press("new-workspace-confirm");
+  await app.waitFor("new-workspace-modal >> text:Peer workspace unavailable");
+  expect(wire.fleetCalls.filter(call => call.command === "open_workspace")).toMatchObject([
+    { target: "dev-b", args: { request: { path: "/srv/peer-project" } } },
+  ]);
+});
+
+test("New Workspace browses Docker and creates a WSL project on the chosen peer, surfacing open failures in place", async () => {
+  const backend = createBackend();
+  const wire = fleetObpHost(backend, {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" }, navigator: createPeerFleetNavigator(),
+  });
+  const baseInvoke = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = data => {
+    const action = asRecord(data).action;
+    const config = asRecord(asRecord(asRecord(data).raw).config);
+    const peer = wire.fleetCalls.at(-1)?.target === "dev-b";
+    switch (action) {
+      case "ssh_list_saved_connections":
+      case "ssh_list_config_hosts":
+      case "remote_read_dir":
+        return { ok: true, value: [] };
+      case "ssh_list_wsl_distributions":
+        return { ok: true, value: { supported: peer, distributions: peer ? ["Debian"] : [] } };
+      case "ssh_list_docker_containers":
+        return { ok: true, value: [{ name: peer ? "peer-app" : "local-app", image: "node", state: "running" }] };
+      case "ssh_connect":
+        return { ok: true, value: { success: true, connectionId: config.id, serverInfo: { homeDir: "/home/peer" } } };
+      case "remote_create_dir":
+        return { ok: true, value: null };
+      case "open_remote_workspace":
+        return { ok: false, error: "Peer workspace unavailable" };
+    }
+    return baseInvoke(data);
+  };
+  const app = await open(HARNESS, { ...DESKTOP, host: { handlers: wire.handlers } });
+  await app.waitFor("id:sidebar-device-row-dev-b");
+  await app.hover("id:sidebar-device-row-dev-b");
+  await app.press("sidebar-new-workspace-dev-b");
+  await app.press("new-workspace-env-mode");
+  await app.press("new-ws-env-container");
+  await app.press("new-workspace-env-select");
+  await app.press("peer-app");
+  await app.press("new-workspace-browse-remote");
+  await app.waitFor("remote-file-browser-modal");
+  await app.waitUntil(() => app.enabled("remote-browser-open"));
+  await app.press("remote-browser-open");
+  await app.press("new-workspace-env-mode");
+  await app.press("new-ws-env-wsl");
+  await app.press("new-workspace-env-select");
+  await app.press("Debian");
+  await app.type("new-workspace-name", "new-project");
+  await app.press("new-workspace-confirm");
+  await app.waitUntil(() => wire.fleetCalls.some(call => call.command === "open_remote_workspace"));
+  expect(wire.fleetCalls.filter(call => call.command === "ssh_connect")).toMatchObject([
+    { target: "dev-b", args: { config: { container: { name: "peer-app", local: true } } } },
+    { target: "dev-b", args: { config: { wsl: { distribution: "Debian" } } } },
+  ]);
+  expect(wire.fleetCalls.find(call => call.command === "remote_read_dir")).toMatchObject({
+    target: "dev-b", args: { connectionId: "docker-local-peer-app", path: "/home/peer" },
+  });
+  expect(wire.fleetCalls.find(call => call.command === "remote_create_dir")).toMatchObject({
+    target: "dev-b", args: { connectionId: "wsl-Debian@", path: "/home/peer/OpenBitFun/Projects/new-project" },
+  });
+  expect(wire.fleetCalls.find(call => call.command === "open_remote_workspace")?.target).toBe("dev-b");
+  expect(wire.fleetCalls.some(call => call.command === "open_workspace")).toBe(false);
+  await app.waitFor("new-workspace-modal >> text:Peer workspace unavailable");
+});
+
 test("Skills folder install works on peer devices with in-app Browse and auto-validation", async () => {
   const backend = createBackend();
   const baseInvoke = backend.handlers["openbitfun.invoke"] as (data: unknown) => unknown;
