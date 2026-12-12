@@ -19,8 +19,8 @@ export const WORKBENCH_TOUCH_MIN = layout.touchTarget;
 export function toolBarStyle(): ViewStyle {
   return {
     flexDirection: "row", alignItems: "center", flexShrink: 0, minWidth: 0,
-    minHeight: compactLayout() ? layout.touchTarget + space.sm : layout.topBarHeight,
-    paddingHorizontal: space.sm, paddingVertical: space.xs, gap: space.xs,
+    minHeight: compactLayout() ? layout.touchTarget : layout.topBarHeight,
+    paddingHorizontal: space.sm, paddingVertical: compactLayout() ? 0 : space.xs, gap: space.xs,
     backgroundColor: palette().canvas, borderBottomWidth: 0,
   };
 }
@@ -29,11 +29,23 @@ export function documentTabStyle(active: boolean): ViewStyle {
   return {
     flexDirection: "row", alignItems: "center", flexShrink: 0,
     minHeight: compactLayout() ? layout.touchTarget : layout.navItemHeight,
-    paddingLeft: space.sm, paddingRight: space.xs, gap: space.xs,
+    paddingLeft: compactLayout() ? 0 : space.sm, paddingRight: compactLayout() ? 0 : space.xs,
+    gap: compactLayout() ? 0 : space.xs,
     borderRadius: radii.md, borderCurve: "continuous",
-    backgroundColor: active ? palette().panelHover : "transparent",
+    backgroundColor: active && !compactLayout() ? palette().panelHover : "transparent",
     userSelect: "none",
   };
+}
+
+/** File and shell tabs give the title and the close affordance separate targets. */
+export function DocumentTabSurface(props: { active: boolean; testID: string }) {
+  return <If when={compactLayout() && props.active}>
+    <View testID={props.testID} accessibilityElementsHidden style={{
+      position: "absolute", left: 0, right: space.xs, pointerEvents: "none",
+      top: (layout.touchTarget - layout.phoneTabHeight) / 2, height: layout.phoneTabHeight,
+      borderRadius: radii.md, borderCurve: "continuous", backgroundColor: palette().panelHover,
+    }} />
+  </If>;
 }
 
 export interface SceneWidth {

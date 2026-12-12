@@ -1334,14 +1334,19 @@ export const layout = {
   canvasMinWidth: 560,
   /** The inspector becomes a sheet when dual split / BTW panes would drop below this combined width. */
   splitCanvasMinWidth: 680,
-  phoneTopBarHeight: 56,
+  phoneTopBarHeight: 48,
   /** Fallback clearance for the compact chat window's macOS traffic lights. */
   trafficLightInset: 76,
   /** UIKit's compact tab bar content height before the home-indicator inset. */
   phoneSystemTabBarHeight: 49,
-  phoneTabBarHeight: 56,
+  phoneTabBarHeight: 50,
   phoneGutter: 16,
+  // Keep the touch grid independent from the visible shape. A short tab,
+  // an action and a text field still occupy one full row apiece.
   touchTarget: 44,
+  phoneTabHeight: designTokens.metrics.navigationPanel.itemHeight,
+  phoneActionHeight: designTokens.metrics.controlHeight.sm,
+  phoneFieldHeight: 36,
   /** The conversation and session column default (`contentWidth()`). */
   conversationWidth: designTokens.metrics.flowChat.transcriptWidth,
   pageWidth: 720,
@@ -1513,7 +1518,7 @@ export const componentFilterAppearance = computed(() => {
 
 /** Extra press area around a control `height` tall so a finger gets 44 pt. */
 export function touchSlop(height: number, desktopSlop?: number): number | undefined {
-  if (compactLayout()) return Math.max(0, Math.ceil((44 - height) / 2)) || desktopSlop;
+  if (compactLayout()) return Math.max(0, Math.ceil((layout.touchTarget - height) / 2)) || undefined;
   return desktopSlop;
 }
 

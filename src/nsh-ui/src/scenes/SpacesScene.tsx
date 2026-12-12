@@ -457,7 +457,8 @@ function InstalledSpaceDetails(props: {
           </View>
         }
         extra={
-          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm }}>
+          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap",
+            columnGap: space.sm, rowGap: compactLayout() ? 0 : space.sm }}>
             <Button
               label={tr("spaces.p4.open")}
               leadingIcon="play"
@@ -990,7 +991,7 @@ export function SpacesScene(props: { embedded?: boolean }) {
     </View>
   );
   const viewSelector = () => (
-    <TabGroup size="sm" items={viewTabs()} value={spacesView()} onChange={next => spacesView.set(next)} />
+    <TabGroup size="sm" accessibilityLabel="spaces-views" items={viewTabs()} value={spacesView()} onChange={next => spacesView.set(next)} />
   );
   const spaceViewTabs = () => (
     <If when={props.embedded && compactLayout()} else={

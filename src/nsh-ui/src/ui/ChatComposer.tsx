@@ -47,11 +47,11 @@ export function ChatComposer(props: {
       bodyStyle={props.compact ? undefined : compactLayout() ? {
         // Keep a full line for drafts above the thumb controls on small screens.
         minHeight: layout.touchTarget * 2,
-        paddingTop: space.md,
+        paddingTop: space.sm,
         paddingBottom: space.xs,
         paddingHorizontal: space.md,
         gridTemplateRows: "auto auto",
-        rowGap: space.xs,
+        rowGap: 0,
         columnGap: space.xs,
       } : {
         minHeight: 112,

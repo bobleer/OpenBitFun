@@ -77,6 +77,13 @@ test("FilesScene on mobile browser opens bottom-sheet context menus via long-pre
   await app.press("explorer-row-main.rs");
   await app.waitFor("files-stack-back");
   await app.waitFor("file-preview-menu");
+  const fileTab = app.layout("file-tab-main.rs")!;
+  const close = app.layout("close-file-tab-main.rs")!;
+  expect(app.layout("id:file-tab-surface")!.height).toBe(30);
+  expect(fileTab.height).toBeGreaterThanOrEqual(44);
+  expect(close.height).toBeGreaterThanOrEqual(44);
+  expect(close.width).toBeGreaterThanOrEqual(44);
+  expect(fileTab.x + fileTab.width).toBeLessThanOrEqual(close.x);
 
   await app.press("file-preview-menu");
   await app.waitFor("menu-sheet-drag-handle");
@@ -162,9 +169,20 @@ test("TerminalScene on phone provides touch accessory keys that write control se
   await app.waitFor("aux-tab-terminal");
   await app.press("aux-tab-terminal");
   await app.waitFor("id:terminal-mobile-keys");
+  await app.waitFor("label:terminal-tab-shell 1");
 
   for (const width of [320, 390, 568]) {
     await app.setViewport(width, 640);
+    const tab = app.layout("label:terminal-tab-shell 1")!;
+    const close = app.layout("label:×")!;
+    const surface = app.layout("id:terminal-tab-surface")!;
+    expect(tab.height).toBeGreaterThanOrEqual(44);
+    expect(tab.width).toBeGreaterThanOrEqual(44);
+    expect(close.width).toBeGreaterThanOrEqual(44);
+    expect(close.height).toBeGreaterThanOrEqual(44);
+    expect(tab.x + tab.width).toBeLessThanOrEqual(close.x);
+    expect(surface.height).toBe(30);
+    expect(surface.y + surface.height / 2).toBe(tab.y + tab.height / 2);
     const bar = app.layout("id:terminal-mobile-keys")!;
     const keys = ["esc", "tab", "ctrl-c", "ctrl-d", "ctrl-l", "left", "up", "down", "right", "paste"]
       .map(id => app.layout("terminal-key-" + id)!);

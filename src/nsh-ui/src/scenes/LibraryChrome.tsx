@@ -138,12 +138,12 @@ export function libraryColumnStyle(_wide = false): ViewStyle {
   };
 }
 
-/** `StudioBody` style for a hosted scene: the Library column, clean 24 px vertical section rhythm. */
+/** The phone toolbar and fields already have vertical space inside their targets. */
 export function libraryBodyStyle(wide = false): ViewStyle {
   return {
     ...libraryColumnStyle(wide),
     paddingBottom: space.x5l,
-    gap: space.xxl,
+    gap: compactLayout() ? space.sm : space.xxl,
   };
 }
 
@@ -166,7 +166,7 @@ export function LibraryToolbar(props: {
         ...libraryColumnStyle(props.wide),
         // The tabs and icon targets each include their own inner gutter.
         ...(scrollLeading() ? { paddingHorizontal: space.sm } : {}),
-        paddingVertical: compactLayout() ? space.sm : space.lg,
+        paddingVertical: compactLayout() ? 0 : space.lg,
         flexDirection: "row",
         alignItems: "center",
         flexWrap: compactLayout() ? "nowrap" : "wrap",
@@ -210,20 +210,22 @@ export function LibraryFilterBar(props: {
   accessibilityLabel?: string;
   /** Render flush inside `StudioBody` (no extra horizontal page gutter). */
   inset?: boolean;
-  /** A single filter can share the search row on phones. */
-  singleFilter?: boolean;
+  /** Keep filters together beside search when they fit, or wrap the group below it. */
+  inlineFilters?: boolean;
 }) {
-  const stacked = () => studioCompact() && !(compactLayout() && props.singleFilter);
+  const stacked = () => studioCompact() && !(compactLayout() && props.inlineFilters);
   return (
     <View
       accessibilityLabel={props.accessibilityLabel}
       style={{
         ...(props.inset ? { width: "100%", minWidth: 0 } : libraryColumnStyle(props.wide)),
-        paddingBottom: props.inset ? 0 : compactLayout() ? space.md : space.lg,
+        paddingBottom: props.inset ? 0 : compactLayout() ? space.xs : space.lg,
         flexDirection: stacked() ? "column" : "row",
-        flexWrap: props.singleFilter && compactLayout() ? "wrap" : "nowrap",
+        flexWrap: props.inlineFilters && compactLayout() ? "wrap" : "nowrap",
         alignItems: stacked() ? "stretch" : "center",
-        gap: space.sm,
+        columnGap: space.sm,
+        // Separate the next row from the field's lower edge on touch browsers.
+        rowGap: compactLayout() && props.inlineFilters ? space.md : space.sm,
       }}
     >
       {props.children}
@@ -406,9 +408,9 @@ export function LibraryDetailHeader(props: {
       <View
         style={{
           ...libraryColumnStyle(),
-          paddingTop: captionInset() > 0 ? space.sm : studioCompact() ? space.md : space.xl,
-          paddingBottom: hasTabs() ? 0 : space.lg,
-          gap: space.md,
+          paddingTop: compactLayout() ? 0 : captionInset() > 0 ? space.sm : studioCompact() ? space.md : space.xl,
+          paddingBottom: hasTabs() ? 0 : compactLayout() ? space.xs : space.lg,
+          gap: compactLayout() ? space.xs : space.md,
         }}
       >
         <If when={props.showBack !== false || showScope()}>

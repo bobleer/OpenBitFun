@@ -70,7 +70,6 @@ import {
   textSize,
   terminalFontFamily,
   textStyle,
-  touchSlop,
 } from "../theme";
 import { deviceException, stateColor, StateMark, type MarkState } from "../ui/fleet";
 import { Icon } from "../ui/icons";
@@ -102,7 +101,7 @@ import {
   type InlineBannerTone,
 } from "../ui/primitives";
 import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
-import { createSceneWidth, documentTabStyle, toolBarStyle, WORKBENCH_TOUCH_MIN } from "../ui/workbenchLayout";
+import { createSceneWidth, DocumentTabSurface, documentTabStyle, toolBarStyle, WORKBENCH_TOUCH_MIN } from "../ui/workbenchLayout";
 import { ToolbarSeparator } from "../ui/Toolbar";
 import { createTerminalColorOutput, encodeTerminalPaste } from "../ui/terminalColors";
 
@@ -175,8 +174,6 @@ function TabChip(props: {
   maxWidth: number;
   compact?: boolean;
   agent?: boolean;
-  /** Stacked (narrow) layout: a taller chip so it is a full touch target. */
-  touch?: boolean;
 }) {
   const hovered = signal(false);
   const menuPosition = signal<Point | null>(null);
@@ -212,7 +209,6 @@ function TabChip(props: {
         if (renamingTerminal() === props.tabId) renamingTerminal.set(null);
         void closeTerminalTab(props.tabId);
       })}
-      hitSlop={props.touch || compactLayout() ? touchSlop(controlHeight.md) : undefined}
       style={{
         boxSizing: "border-box",
         ...documentTabStyle(props.active),
@@ -221,6 +217,7 @@ function TabChip(props: {
       }}
       hoverStyle={touchAwareHoverStyle({ backgroundColor: props.active ? palette().panelHover : palette().surfaceSubtle })}
     >
+      <DocumentTabSurface active={props.active} testID="terminal-tab-surface" />
       <UiTheme.Provider value={componentAppearance()}><DocumentTabTrigger
         tooltip={
           !compactLayout() ? (
@@ -240,12 +237,14 @@ function TabChip(props: {
         style={{
           flexDirection: "row",
           alignItems: "center",
-          minWidth: 0,
+          minHeight: compactLayout() ? layout.touchTarget : undefined,
+          minWidth: compactLayout() ? layout.touchTarget : 0,
           maxWidth: props.maxWidth,
           flexShrink: 1,
           gap: space.chip,
           paddingVertical: space.hair,
-          paddingHorizontal: space.hair,
+          paddingLeft: compactLayout() ? space.md : space.hair,
+          paddingRight: space.hair,
           borderRadius: innerRadius,
           borderCurve: "continuous",
           cursor: "pointer",
@@ -322,6 +321,7 @@ function TabChip(props: {
       <IconButton
         icon="close"
         size="xs"
+        boxSize={compactLayout() ? layout.touchTarget : undefined}
         iconSize={12}
         tooltip={tr("terminal.closeShell")}
         accessibilityLabel={"\u00d7"}
@@ -977,7 +977,6 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
                     maxWidth={tabMaxWidth()}
                     agent={Boolean(tab().agentCreated)}
                     compact={true}
-                    touch={compactLayout()}
                   />
                 )}
               </Each>

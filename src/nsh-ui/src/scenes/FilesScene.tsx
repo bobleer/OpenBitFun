@@ -236,6 +236,7 @@ import { ProgressBar } from "../ui/ProgressBar";
 import { RemoteWorkspaceStatusBanner } from "../ui/RemoteWorkspaceStatusBanner";
 import {
   createSceneWidth,
+  DocumentTabSurface,
   documentTabStyle,
   toolBarStyle,
   StackBackButton,
@@ -1683,7 +1684,7 @@ function FileTree(props: {
         backgroundColor: palette().canvas,
       }}
     >
-      <View style={{ paddingHorizontal: space.md, paddingBottom: space.sm, gap: space.xs }}>
+      <View style={{ paddingHorizontal: space.md, paddingBottom: compactLayout() ? space.xs : space.sm, gap: compactLayout() ? 0 : space.xs }}>
         <View style={{ ...toolBarStyle(), paddingHorizontal: 0 }}>
           <Text
             style={{
@@ -2159,6 +2160,7 @@ function OpenFileTabChip(props: {
         backgroundColor: active() ? palette().panelHover : palette().surfaceSubtle,
       })}
     >
+      <DocumentTabSurface active={active()} testID="file-tab-surface" />
       <View
         role="tab"
         tooltip={compactLayout() ? undefined : <TooltipBubble text={relativeDisplayPath(props.path, activeWorkspaceRoot())} />}
@@ -2172,7 +2174,9 @@ function OpenFileTabChip(props: {
           flexDirection: "row",
           alignItems: "center",
           gap: space.xs,
-          height: "100%",
+          height: compactLayout() ? layout.touchTarget : "100%",
+          minWidth: compactLayout() ? layout.touchTarget : undefined,
+          paddingLeft: compactLayout() ? space.md : 0,
           // The cap sits on the row: a label's own maxWidth does not bound the
           // tab's size inside the horizontal scroll, which leaves blank space.
           // 20 = icon, gap and padding; the unsaved dot adds its own 10.
@@ -2218,8 +2222,8 @@ function OpenFileTabChip(props: {
       </View>
       <View
         style={{
-          width: 20,
-          height: 20,
+          width: compactLayout() ? layout.touchTarget : 20,
+          height: compactLayout() ? layout.touchTarget : 20,
           alignItems: "center",
           justifyContent: "center",
           flexShrink: 0,
@@ -2231,7 +2235,7 @@ function OpenFileTabChip(props: {
         <IconButton
           icon="close"
           size="xs"
-          boxSize={20}
+          boxSize={compactLayout() ? layout.touchTarget : 20}
           iconSize={11}
           shape="circle"
           tooltip={compactLayout() ? undefined : tr("files.closeTab")}

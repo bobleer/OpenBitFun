@@ -1087,7 +1087,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
               leading={viewTabs()}
               primary={primaryActions()}
             />
-            <LibraryFilterBar singleFilter accessibilityLabel="skills-filter-bar">
+            <LibraryFilterBar inlineFilters accessibilityLabel="skills-filter-bar">
               {filterBarContent()}
             </LibraryFilterBar>
           </>

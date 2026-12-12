@@ -132,8 +132,9 @@ export type SelectDropdownProps<T extends string = string> = Omit<SharedSelectDr
 export function SelectDropdown<T extends string = string>(props: SelectDropdownProps<T>) {
   return <UiTheme.Provider value={props.surface === "filter" ? componentFilterAppearance() : componentAppearance()}>
     <SharedSelectDropdown {...props} compactItemHeight={compactLayout() ? layout.touchTarget : undefined}
+      surfaceHeight={compactLayout() && props.surface === "filter" ? layout.phoneFieldHeight : undefined}
       instantMotion={isHeadlessMotionSync()} disabledOpacity={designControlColors()?.disabledOpacity}
-      hitSlop={touchSlop(controlHeight[props.size ?? "md"])}
+      hitSlop={compactLayout() && props.surface === "filter" ? undefined : touchSlop(controlHeight[props.size ?? "md"])}
       inputFont={inputFontSans()}
       labels={{ selection: tr("common.selectEllipsis"), filter: tr("common.filter"),
         filterPlaceholder: tr("common.filter") + "…", empty: tr("common.noMatchingOptions") }} />

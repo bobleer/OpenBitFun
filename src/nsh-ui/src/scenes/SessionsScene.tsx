@@ -512,6 +512,7 @@ import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearanc
 import { FlowDisclosureRow } from "../../../../design-system/packages/nsh-ui/src/conversation";
 import { ComposerSurface } from "../../../../design-system/packages/nsh-ui/src/composer";
 import { Button as SharedButton } from "../../../../design-system/packages/nsh-ui/src/controls";
+import { ControlBackground } from "../../../../design-system/packages/nsh-ui/src/fieldSurface";
 import { ConversationTitle, ConversationToolbar, flowMessageWidthLimit, MessageActionRow,
   TurnNotice, UserMessageSurface } from "../../../../design-system/packages/nsh-ui/src/conversation";
 import { ConfirmDialog } from "../../../../design-system/packages/nsh-ui/src/feedback";
@@ -2094,7 +2095,7 @@ const typingOnly = computed(() => typingHeight() < 3 * layout.touchTarget);
  * The session header (spec §3, §4.5). Desktop: 44 (64 with the origin line),
  * adaptive single-row (wide) or 2-line stacked (split / narrow) inside the same
  * 44 px rail; pane-local actions (⋯, ×) stay separated from canvas layout toggles.
- * Phone: 56, ‹ back, the title 15/600 over the device badge, right sidebar
+ * Phone: ‹ back, the title 15/600 over the device badge, right sidebar
  * toggle, and ⋯ (split view stays desktop-only).
  */
 function ConversationHeader(props: { paneToRight: () => boolean; auxPaneHosted?: boolean }) {
@@ -10285,9 +10286,8 @@ function ModelReasoningCapsule(props: {
             if (currentId) void ensureReasoningChoicesForModel(currentId, targetDevice);
           }
         }}
-        hitSlop={compactLayout() ? touchSlop(40) : undefined}
         style={{
-          height: compactLayout() ? 40 : props.embedded ? COMPOSER_INNER_CONTROL_SIZE : COMPOSER_CONTROL_HEIGHT,
+          height: compactLayout() ? layout.touchTarget : props.embedded ? COMPOSER_INNER_CONTROL_SIZE : COMPOSER_CONTROL_HEIGHT,
           minWidth: 0,
           flexShrink: 1,
           maxWidth: props.compact() ? 184 : 340,
@@ -10297,26 +10297,27 @@ function ModelReasoningCapsule(props: {
           alignItems: "center",
           gap: space.chip,
           backgroundColor: (() => {
-            if (!modelPickerOpen()) return compactLayout() ? palette().surfaceSubtle : "transparent";
+            if (compactLayout() || !modelPickerOpen()) return "transparent";
             const t = modelPickerTarget();
             const openHere = !t
               ? props.primary
               : props.btwMode
                 ? t.kind === "btw"
                 : t.kind === "session" && t.sessionId === (props.sessionId ? props.sessionId() : activeSessionId());
-            if (!openHere) return compactLayout() ? palette().surfaceSubtle : "transparent";
-            return props.embedded && !compactLayout() ? palette().panelRaised : palette().surfaceSubtle;
+            if (!openHere) return "transparent";
+            return props.embedded ? palette().panelRaised : palette().surfaceSubtle;
           })(),
           cursor: "pointer",
           userSelect: "none",
           ...pressTransition(MOTION_DURATION.fast),
         }}
-        hoverStyle={{
-          backgroundColor: props.embedded && !compactLayout() ? palette().panelRaised : palette().surfaceSubtle,
-        }}
+        hoverStyle={compactLayout() ? undefined : { backgroundColor: props.embedded ? palette().panelRaised : palette().surfaceSubtle }}
         activeStyle={tactileActiveStyle(0.96)}
         focusVisibleStyle={focusRingStyle(-1)}
       >
+        <If when={compactLayout()}>
+          <ControlBackground maxHeight={layout.phoneActionHeight} style={{ backgroundColor: palette().surfaceSubtle, borderRadius: radii.pill }} />
+        </If>
         <Text
           style={{
             flexShrink: 1,
@@ -10686,14 +10687,17 @@ function MentionPopoverSurface(props: { placement: Placement }) {
                     alignItems: "center",
                     justifyContent: "center",
                     flexShrink: 0,
-                    backgroundColor: active() ? palette().surfaceTertiary : "transparent",
+                    backgroundColor: active() && !compactLayout() ? palette().surfaceTertiary : "transparent",
                     cursor: "pointer",
                     userSelect: "none",
                     ...paintTransition(MOTION_DURATION.fast),
                   }}
-                  hoverStyle={{ backgroundColor: active() ? palette().surfaceTertiary : palette().surfaceSubtle }}
+                  hoverStyle={compactLayout() ? undefined : { backgroundColor: active() ? palette().surfaceTertiary : palette().surfaceSubtle }}
                   activeStyle={tactileActiveStyle(0.96)}
                 >
+                  <If when={compactLayout() && active()}>
+                    <ControlBackground maxHeight={layout.phoneTabHeight} style={{ backgroundColor: palette().surfaceTertiary, borderRadius: radii.md }} />
+                  </If>
                   <Text
                     style={{
                       color: active() ? palette().text : palette().textMuted,

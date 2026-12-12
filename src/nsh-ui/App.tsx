@@ -3142,7 +3142,7 @@ function phoneTitle(scene: SceneId): string {
 }
 
 /**
- * The phone top bar, 56: ☰ conversations | title | avatar on OpenBitFun; the
+ * The phone top bar: ☰ conversations | title | avatar on OpenBitFun; the
  * page title on the other tabs (Library adds its scope chip on the right); ‹
  * and the title on pushed pages. A session draws its own header, so there is
  * none here.

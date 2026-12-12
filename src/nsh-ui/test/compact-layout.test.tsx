@@ -111,6 +111,8 @@ test("the library header and touch controls fit the small phone without covering
   await app.press("library-tab-spaces");
   await app.waitFor("spaces-search");
   const scope = app.layout("library-scope-chip")!;
+  expect(scope.height).toBeGreaterThanOrEqual(44);
+  expect(app.layout("id:library-scope-chip-surface")!.height).toBe(32);
   const avatar = app.layout("phone-account")!;
   expect(scope.x + scope.width).toBeLessThanOrEqual(avatar.x);
   expect(avatar.y + avatar.height).toBeLessThanOrEqual(app.layout("library-tab-spaces")!.y);
@@ -127,14 +129,41 @@ test("the library header and touch controls fit the small phone without covering
   };
   checkTabs(["assistants", "agents", "skills", "spaces", "routines"].map(tab => `library-tab-${tab}`), 320);
   checkTabs(["library", "cards", "market", "submissions"].map(tab => `spaces-view-${tab}`), app.layout("spaces-refresh")!.x);
+  const tab = app.layout("spaces-view-library")!;
+  const indicator = app.layout("id:spaces-views-indicator")!;
+  expect(indicator.height).toBe(30);
+  expect(indicator.y + indicator.height / 2).toBe(tab.y + tab.height / 2);
   const search = app.layout("spaces-search")!;
-  for (const id of ["spaces-refresh", "spaces-import-package", "spaces-category", "spaces-sort"]) {
+  for (const id of ["spaces-refresh", "spaces-import-package"]) {
     const box = app.layout(id)!;
     expect(box.width).toBeGreaterThanOrEqual(44);
     expect(box.height).toBeGreaterThanOrEqual(44);
     expect(box.x + box.width).toBeLessThanOrEqual(320);
     expect(box.y + box.height <= search.y || box.y >= search.y + search.height).toBe(true);
   }
+  // The English labels need a second row on the smallest viewport.
+  checkTabs(["spaces-category", "spaces-sort"], 320);
+  const field = app.layout("id:spaces-search-field")!;
+  expect(field.height).toBe(44);
+  expect(search.y + search.height / 2).toBe(field.y + field.height / 2);
+  expect(search.height).toBeLessThan(field.height);
+  expect(field.y + field.height + 10).toBeLessThanOrEqual(app.layout("spaces-category")!.y);
+  expect(app.layout("spaces-category")!.y).toBe(app.layout("spaces-sort")!.y);
+  expect(app.layout("id:spaces-category-surface")!.height).toBe(36);
+  await app.setViewport(390, 640);
+  const collapsed = app.layout("spaces-search")!;
+  const category = app.layout("spaces-category")!;
+  checkTabs(["spaces-category", "spaces-sort"], 390);
+  expect(collapsed.x + collapsed.width).toBeLessThanOrEqual(category.x);
+  expect(category.y).toBeLessThanOrEqual(collapsed.y);
+  await app.type("spaces-search", "A longer query");
+  const editing = app.layout("spaces-search")!;
+  expect(editing.width).toBeGreaterThan(collapsed.width);
+  expect(editing.y + editing.height).toBeLessThanOrEqual(app.layout("spaces-category")!.y);
+  checkTabs(["spaces-category", "spaces-sort"], 390);
+  await app.press("spaces-category");
+  await app.press("spaces-category-developer");
+  expect(app.value("spaces-search")).toBe("A longer query");
 });
 
 test("all six inspector tools have separate touch targets without horizontal scrolling", async () => {
@@ -330,7 +359,7 @@ test("a phone session exposes the right sidebar beside ⋯ with touch-friendly i
   expect(app.shows("aux-dock-drag-handle")).toBe(false);
   const auxHeader = app.layout("id:aux-pane-header")!;
   const closeBox = app.layout("aux-close")!;
-  expect(auxHeader.height).toBe(56);
+  expect(auxHeader.height).toBe(48);
   expect(closeBox.width).toBeGreaterThanOrEqual(44);
   expect(closeBox.height).toBeGreaterThanOrEqual(44);
 

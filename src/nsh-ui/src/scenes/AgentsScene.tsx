@@ -1192,7 +1192,7 @@ export function AgentsScene(props: { embedded?: boolean }) {
               }
             />
             <If when={allCatalogAgents().length > 0 || hasActiveFilter()}>
-              <LibraryFilterBar singleFilter accessibilityLabel="agents-filter-bar">
+              <LibraryFilterBar inlineFilters accessibilityLabel="agents-filter-bar">
                 {filterControls()}
               </LibraryFilterBar>
             </If>

@@ -407,15 +407,15 @@ function RoutineRow(props: {
       hoverStyle={compactLayout() ? undefined : { backgroundColor: palette().panelHover }}
     >
       <If when={!props.first}>
-        <LibraryInsetDivider inset={40} />
+        <LibraryInsetDivider inset={compactLayout() ? 32 : 40} />
       </If>
       <View
         style={{
           flexDirection: "row",
           alignItems: "center",
-          gap: space.md,
+          gap: compactLayout() ? space.xs : space.md,
           minHeight: compactLayout() ? layout.touchTarget : STUDIO_TOUCH_MIN,
-          paddingLeft: space.lg,
+          paddingLeft: compactLayout() ? space.md : space.lg,
           paddingRight: configRowInset(compactLayout()),
           paddingVertical: space.sm,
           minWidth: 0,
@@ -474,7 +474,7 @@ function RoutineRow(props: {
                   color: palette().textSecondary,
                   fontSize: textSize(13),
                   lineHeight: textLineHeight(13, 1.45),
-                  numberOfLines: 2,
+                  numberOfLines: compactLayout() ? 1 : 2,
                   textOverflow: "ellipsis",
                 }}
               >

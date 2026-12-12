@@ -4,6 +4,7 @@ import { ResizablePanel, ResizablePanelGroup, Tab, Tabs, Toolbar as NativeToolba
 import { focusPaint, sizeToken, space, TextLabel, token, useAppearance, type UiAppearance } from "./appearance";
 import { NumberBadge, ScrollArea } from "./content";
 import { IconButton } from "./controls";
+import { ControlBackground } from "./fieldSurface";
 
 const navigationSize = (name: string) => sizeToken(`layout.navigationPanel.${name}`);
 
@@ -46,6 +47,7 @@ export function NavigationItem(props: {
   disabledReason?: string;
   testID?: string;
   height?: number;
+  surfaceHeight?: number;
   indent?: number;
   leadingSize?: number;
   style?: StyleProp<ViewStyle>;
@@ -72,13 +74,16 @@ export function NavigationItem(props: {
     style={[{
       ...row(), height: props.height ?? (search() ? navigationSize("itemHeight") + space(1) : navigationSize("itemHeight")),
       borderRadius: radius(),
-      borderCurve: "continuous", backgroundColor: resting(),
+      borderCurve: "continuous", backgroundColor: props.surfaceHeight ? "transparent" : resting(),
       paddingLeft: navigationSize("itemPaddingInline") + (props.indent ?? 0), paddingRight: navigationSize("itemPaddingInline"),
       outlineWidth: search() ? 1 : undefined, outlineOffset: -1,
       outlineColor: search() ? token("color.border.subtle") : undefined,
     }, props.style]}
-    hoverStyle={disabled() || props.selected ? undefined : { backgroundColor: token("color.action.neutral.surface") }}
+    hoverStyle={disabled() || props.selected || props.surfaceHeight ? undefined : { backgroundColor: token("color.action.neutral.surface") }}
     activeStyle={disabled() || props.selected ? undefined : { backgroundColor: token("color.action.neutral.surfacePressed") }}>
+    <If when={props.selected ? props.surfaceHeight : undefined}>{height =>
+      <ControlBackground maxHeight={height()} style={{ borderRadius: radius(), backgroundColor: resting() }} />
+    }</If>
     <View ref={node => props.pressRef?.(node)} role="button" testID={props.testID} accessibilityLabel={props.label} accessibilityHint={props.disabledReason}
       accessibilityState={{ disabled: disabled(), selected: props.expanded === undefined ? Boolean(props.selected) : undefined, expanded: props.expanded }}
       disabled={disabled()} tooltip={props.tooltip} onPress={disabled() ? undefined : props.onPress}
