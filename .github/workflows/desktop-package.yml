@@ -160,6 +160,27 @@ jobs:
           echo "release_channel=$CHANNEL"  >> "$GITHUB_OUTPUT"
           echo "relay_image_only=${INPUT_RELAY_IMAGE_ONLY:-false}" >> "$GITHUB_OUTPUT"
 
+      - name: Verify stable release notes
+        if: >-
+          steps.meta.outputs.release_channel == 'stable' &&
+          steps.meta.outputs.upload_to_release == 'true' &&
+          steps.meta.outputs.relay_image_only != 'true' &&
+          (inputs.target_platform || 'all') == 'all' &&
+          !inputs.artifact_run_ids &&
+          !inputs.verification_recovery_run_id
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          CHECKOUT_REF: ${{ steps.meta.outputs.checkout_ref }}
+        run: |
+          set -euo pipefail
+          NOTES_PATH="scripts/release-notes/${VERSION}.md"
+          if ! NOTES_CONTENT="$(git show "${CHECKOUT_REF}:${NOTES_PATH}" 2>/dev/null)" || \
+             ! printf '%s' "${NOTES_CONTENT}" | grep -q '[^[:space:]]'; then
+            echo "Stable release ${VERSION} requires non-empty release notes at ${NOTES_PATH} on ${CHECKOUT_REF}." >&2
+            exit 1
+          fi
+
       - name: Select Desktop package platforms
         id: platforms
         env:

@@ -2689,3 +2689,189 @@ for (const scenario of [
     else assert.doesNotMatch(result.stdout, /Verified Developer ID signatures/);
   });
 }
+
+test('Trigger Release requires explicit manual dispatch, enforces preflight gates, and defaults to a beta dry run', (t) => {
+  const workflow = yaml.parse(
+    readFileSync(path.join(repoRoot, '.github/workflows/release-please.yml'), 'utf8'),
+  );
+  assert.equal(workflow.on.push, undefined, 'release-please.yml must not auto-release on push to main');
+  const inputs = workflow.on.workflow_dispatch.inputs;
+  assert.equal(inputs.version.required, true);
+  assert.equal(inputs.release_channel.default, 'beta');
+  assert.deepEqual(inputs.release_channel.options, ['beta', 'stable']);
+  assert.equal(inputs.publish.default, false);
+
+  const steps = workflow.jobs['trigger-release'].steps;
+  const preflight = steps.find((step) => step.id === 'preflight');
+  const tagStep = steps.find((step) => step.name === 'Create release tag');
+  const dispatchStep = steps.find((step) => step.name === 'Dispatch Desktop Package');
+  assert.ok(preflight, 'Validate release preflight step must exist');
+  assert.equal(tagStep.if, "steps.preflight.outputs.publish == 'true'");
+  assert.equal(dispatchStep.env.UPLOAD_TO_RELEASE, '${{ steps.preflight.outputs.publish }}');
+  assert.match(dispatchStep.run, /-f "checkout_ref=\$\{TARGET_SHA\}"/);
+  assert.match(dispatchStep.run, /-f "release_channel=\$\{RELEASE_CHANNEL\}"/);
+  assert.match(dispatchStep.run, /-f "upload_to_release=\$\{UPLOAD_TO_RELEASE\}"/);
+
+  const root = mkdtempSync(path.join(tmpdir(), 'openbitfun-trigger-release-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const targetSha = 'c'.repeat(40);
+  const existingSha = 'd'.repeat(40);
+
+  function setupFixtureDir(name, { pkgVersion = '2.0.1', notesContent = '# 2.0.1\n\nNotes.\n' } = {}) {
+    const dir = path.join(root, name);
+    mkdirSync(path.join(dir, 'scripts/release-notes'), { recursive: true });
+    copyFileSync(
+      path.join(repoRoot, 'scripts/release-channel.mjs'),
+      path.join(dir, 'scripts/release-channel.mjs'),
+    );
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ version: pkgVersion }));
+    writeFileSync(
+      path.join(dir, 'scripts/verify-release-version-sync.mjs'),
+      'import { readFileSync } from "node:fs";\n'
+        + 'const idx = process.argv.indexOf("--version");\n'
+        + 'const expected = idx >= 0 ? process.argv[idx + 1] : "";\n'
+        + 'const actual = JSON.parse(readFileSync("package.json", "utf8")).version;\n'
+        + 'if (actual !== expected) { console.error(`mismatch: ${actual} !== ${expected}`); process.exit(1); }\n',
+    );
+    if (notesContent !== null) {
+      writeFileSync(path.join(dir, 'scripts/release-notes/2.0.1.md'), notesContent);
+    }
+    return dir;
+  }
+
+  function runPreflight(dir, envOverrides) {
+    const output = path.join(dir, 'github_output');
+    const result = spawnSync('bash', ['-c', `
+      git() {
+        case "$1" in
+          fetch|checkout) return 0 ;;
+          merge-base) [[ "\${PROTECTED_HISTORY:-yes}" == yes ]] ;;
+          rev-parse)
+            if [[ "$*" == *"refs/tags/"* ]]; then
+              [[ -n "\${EXISTING_TAG_SHA_MOCK:-}" ]] && echo "\${EXISTING_TAG_SHA_MOCK}" || return 1
+            else
+              echo "\${TARGET_SHA_MOCK}"
+            fi ;;
+        esac
+      }
+      ${preflight.run}
+    `], {
+      cwd: dir,
+      encoding: 'utf8',
+      windowsHide: true,
+      env: {
+        ...process.env,
+        GITHUB_OUTPUT: output,
+        GITHUB_SHA: targetSha,
+        GITHUB_REPOSITORY_ID: '1147866277',
+        TARGET_SHA_MOCK: targetSha,
+        PROTECTED_HISTORY: 'yes',
+        EXISTING_TAG_SHA_MOCK: '',
+        INPUT_VERSION: '2.0.1',
+        INPUT_RELEASE_CHANNEL: 'stable',
+        INPUT_CHECKOUT_REF: '',
+        INPUT_PUBLISH: 'false',
+        ...envOverrides,
+      },
+    });
+    return {
+      ...result,
+      output: result.status === 0 ? readFileSync(output, 'utf8') : '',
+    };
+  }
+
+  const leadingV = runPreflight(setupFixtureDir('leading-v'), { INPUT_VERSION: 'v2.0.1' });
+  assert.notEqual(leadingV.status, 0);
+  assert.match(leadingV.stderr, /bare version without a leading 'v'/);
+
+  const channelMismatch = runPreflight(setupFixtureDir('channel-mismatch'), {
+    INPUT_VERSION: '2.0.1-beta.1',
+    INPUT_RELEASE_CHANNEL: 'stable',
+  });
+  assert.notEqual(channelMismatch.status, 0);
+  assert.match(channelMismatch.stderr, /invalid for the stable channel/);
+
+  const nonMain = runPreflight(setupFixtureDir('non-main'), { PROTECTED_HISTORY: 'no' });
+  assert.notEqual(nonMain.status, 0);
+  assert.match(nonMain.stderr, /not part of the protected main history/);
+
+  const existingTag = runPreflight(setupFixtureDir('existing-tag'), { EXISTING_TAG_SHA_MOCK: existingSha });
+  assert.notEqual(existingTag.status, 0);
+  assert.match(existingTag.stderr, /already exists/);
+
+  const versionMismatch = runPreflight(setupFixtureDir('version-mismatch', { pkgVersion: '2.0.0' }), {});
+  assert.notEqual(versionMismatch.status, 0);
+  assert.match(versionMismatch.stderr, /expected '2\.0\.1'/);
+
+  const missingNotes = runPreflight(setupFixtureDir('missing-notes', { notesContent: null }), {});
+  assert.notEqual(missingNotes.status, 0);
+  assert.match(missingNotes.stderr, /requires non-empty release notes/);
+
+  const blankNotes = runPreflight(setupFixtureDir('blank-notes', { notesContent: '   \n\t\n' }), {});
+  assert.notEqual(blankNotes.status, 0);
+  assert.match(blankNotes.stderr, /requires non-empty release notes/);
+
+  const stableDryRun = runPreflight(setupFixtureDir('stable-dry-run'), { INPUT_PUBLISH: 'false' });
+  assert.equal(stableDryRun.status, 0, stableDryRun.stderr);
+  assert.match(stableDryRun.output, /tag_name=v2\.0\.1/);
+  assert.match(stableDryRun.output, /release_channel=stable/);
+  assert.match(stableDryRun.output, /publish=false/);
+
+  const stablePublish = runPreflight(setupFixtureDir('stable-publish'), { INPUT_PUBLISH: 'true' });
+  assert.equal(stablePublish.status, 0, stablePublish.stderr);
+  assert.match(stablePublish.output, /publish=true/);
+
+  const betaDryRun = runPreflight(
+    setupFixtureDir('beta-dry-run', { pkgVersion: '2.0.0', notesContent: null }),
+    { INPUT_VERSION: '2.0.1-beta.1', INPUT_RELEASE_CHANNEL: 'beta', INPUT_PUBLISH: 'false' },
+  );
+  assert.equal(betaDryRun.status, 0, betaDryRun.stderr);
+  assert.match(betaDryRun.output, /tag_name=v2\.0\.1-beta\.1/);
+  assert.match(betaDryRun.output, /release_channel=beta/);
+  assert.match(betaDryRun.output, /publish=false/);
+});
+
+test('Desktop Package fails fast before compiling when a full stable release lacks release notes', () => {
+  const workflow = yaml.parse(
+    readFileSync(path.join(repoRoot, '.github/workflows/desktop-package.yml'), 'utf8'),
+  );
+  const steps = workflow.jobs.prepare.steps;
+  const metaIndex = steps.findIndex((step) => step.id === 'meta');
+  const notesIndex = steps.findIndex((step) => step.name === 'Verify stable release notes');
+  const platformsIndex = steps.findIndex((step) => step.id === 'platforms');
+  assert.ok(metaIndex >= 0 && notesIndex > metaIndex && notesIndex < platformsIndex);
+
+  const notesStep = steps[notesIndex];
+  const shouldRun = (meta, inputs = {}) => {
+    const expr = notesStep.if.replace(/steps\.meta\.outputs\.([\w-]+)/g, 'meta["$1"]');
+    return Function('meta', 'inputs', `return Boolean(${expr});`)(meta, inputs);
+  };
+  const baseMeta = { release_channel: 'stable', upload_to_release: 'true', relay_image_only: 'false' };
+  assert.equal(shouldRun(baseMeta, {}), true);
+  assert.equal(shouldRun(baseMeta, { target_platform: 'all' }), true);
+  assert.equal(shouldRun({ ...baseMeta, release_channel: 'beta' }, {}), false);
+  assert.equal(shouldRun({ ...baseMeta, upload_to_release: 'false' }, {}), false);
+  assert.equal(shouldRun({ ...baseMeta, relay_image_only: 'true' }, {}), false);
+  assert.equal(shouldRun(baseMeta, { target_platform: 'windows-x64' }), false);
+  assert.equal(shouldRun(baseMeta, { artifact_run_ids: '12345' }), false);
+  assert.equal(shouldRun(baseMeta, { verification_recovery_run_id: '12345' }), false);
+
+  for (const [mode, expectedStatus] of [['missing', 1], ['blank', 1], ['present', 0]]) {
+    const result = spawnSync('bash', ['-c', `
+      git() {
+        case "$MOCK_MODE" in
+          missing) return 128 ;;
+          blank) printf '  \\n\\t\\n' ;;
+          present) printf '# 2.0.1\\n\\nRelease notes.\\n' ;;
+        esac
+      }
+      ${notesStep.run}
+    `], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      windowsHide: true,
+      env: { ...process.env, VERSION: '2.0.1', CHECKOUT_REF: 'e'.repeat(40), MOCK_MODE: mode },
+    });
+    assert.equal(result.status, expectedStatus, `${mode}: ${result.stderr}`);
+  }
+});

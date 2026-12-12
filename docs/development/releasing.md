@@ -5,22 +5,45 @@ switch channels at runtime.
 
 ## Stable
 
-Stable releases continue to be driven by a version bump on `main`. The
-`Release On Version Bump` workflow creates `vMAJOR.MINOR.PATCH` and dispatches
-`Desktop Package` with the default `stable` channel.
+Stable releases are triggered explicitly rather than automatically on `push` to
+`main`. Merging a version bump or a feature branch into `main` never creates a
+tag or publishes a release on its own.
+
+To cut a release, dispatch the `Trigger Release` workflow
+(`.github/workflows/release-please.yml`) manually with:
+
+- `version`: exact bare version without a leading `v` (for example `2.0.1` for
+  `stable`, or `2.0.1-beta.1` for `beta`);
+- `release_channel`: `beta` (default) or `stable`;
+- `checkout_ref`: optional commit SHA, branch, or tag on protected `main`
+  history (defaults to the dispatched commit `HEAD`);
+- `publish`: `false` (default) runs preflight checks and dispatches
+  `Desktop Package` with `upload_to_release=false` for an artifact-only dry run
+  without creating any tag; set `publish=true` only when ready to push the
+  immutable tag `v<version>` and publish the GitHub Release.
+
+Before creating a tag or dispatching `Desktop Package`, `Trigger Release`
+enforces channel/version matching (`scripts/release-channel.mjs`), protected
+`main` ancestry on the canonical repository, absence of an existing `v<version>`
+tag, and—for `stable`—full version synchronization
+(`scripts/verify-release-version-sync.mjs`) plus non-empty release notes at
+`scripts/release-notes/<version>.md`. `Desktop Package` also re-checks non-empty
+stable release notes in its `prepare` job so direct manual stable dispatches
+fail fast before compiling.
 
 The first final 1.x release is **`1.0.0`**, tag **`v1.0.0`**. It uses
 `release_channel=stable`, `upload_to_release=true`,
 `prerelease=false`, and explicit `make_latest=true`. The version spelling and
-GitHub release status are separate contracts. Merging this version bump to
-`main` triggers packaging and publication; preparing it locally does not.
+GitHub release status are separate contracts.
 
-Before a manual publishing run, push the immutable version tag to the repository
-being built. Artifact-only builds may omit it. The workflow rejects missing or
-mismatched publishing tags before compiling. The version-bump workflow creates
-its tag automatically. Release creation and editing use GitHub CLI without
-`--target`: sending `target_commitish` for workflow-changing commits can require
-`workflows:write`, even for an existing tag. Asset upload precedes publication.
+Before a direct manual `Desktop Package` publishing run, push the immutable
+version tag to the repository being built. Artifact-only builds may omit it.
+`Desktop Package` rejects missing or mismatched publishing tags before
+compiling. `Trigger Release` creates the tag automatically only when explicitly
+dispatched with `publish=true`. Release creation and editing use GitHub CLI
+without `--target`: sending `target_commitish` for workflow-changing commits can
+require `workflows:write`, even for an existing tag. Asset upload precedes
+publication.
 
 ## Native desktop packages and the upgrade from Tauri
 
@@ -344,8 +367,11 @@ Before merging the version bump to `main`:
 
 - Run `pnpm run release:version:check`, `pnpm run test:release-packaging`,
   `pnpm run check:github-config`, and the focused Relay packaging checks below.
-- Review the release commit and CI results; confirm `v1.0.0` is not already
-  assigned to another commit. Merging the bump starts publication automatically.
+- Review the release commit, `scripts/release-notes/<version>.md`, and CI
+  results; confirm the target tag is not already assigned to another commit.
+  Merging the bump does not start publication automatically—dispatch
+  `Trigger Release` with `publish=false` for a dry run first, then with
+  `publish=true` to tag and publish.
 - Verify the publishing repository has the updater signing key, Windows
   Authenticode credentials, Apple signing/notarization credentials, and GHCR
   publishing access required by `desktop-package.yml`.
