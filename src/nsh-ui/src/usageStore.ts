@@ -1,11 +1,11 @@
-// Token usage over a time range: what the desktop's Data > Usage page shows.
-//
-// A single period read supplies the totals, trends and distributions.
+// One device-scoped read per selected range. The six-month response carries
+// the calendar together with the same window's optional statistics.
 
 import { signal } from "nsh";
 import { backendConnection, invokeCommand } from "./bridge";
 import { deviceContext } from "./state";
-import { localTimeZone } from "./usageActivity";
+import { isCommandUnavailable } from "./hostCommands";
+import { localTimeZone, readUsageActivity, USAGE_ACTIVITY_COMMAND, USAGE_ACTIVITY_MONTHS, type UsageActivityView } from "./usageActivity";
 
 /** One aggregated row: a model, a group or an endpoint. */
 export interface UsageEntry {
@@ -37,12 +37,13 @@ export interface UsageTotals {
   cacheReportedInputTokens: number;
 }
 
-/** The ranges the desktop offers; `custom` is only used for the heatmap window. */
+export const USAGE_CALENDAR_RANGE = "lastSixMonths";
 export const USAGE_RANGES: ReadonlyArray<{ value: string; label: string }> = [
   { value: "last24Hours", label: "24h" },
   { value: "today", label: "Today" },
   { value: "thisWeek", label: "This week" },
   { value: "thisMonth", label: "This month" },
+  { value: USAGE_CALENDAR_RANGE, label: "Last 6 months" },
   { value: "all", label: "All" },
 ];
 
@@ -71,6 +72,8 @@ export const usageExpanded = signal(false);
 export const usageBuckets = signal<UsageBucket[]>([]);
 export const usageGranularity = signal("");
 export const usageNotice = signal("");
+export const usageCalendar = signal<UsageActivityView | null>(null);
+export const usageCalendarUnavailable = signal(false);
 /** The host refused the command because it does not offer usage statistics. */
 export const usageUnsupported = signal(false);
 function usageScope() {
@@ -137,6 +140,7 @@ function granularityFor(range: string): string {
 
 function clearUsageRange(): void {
   usageTotals.set(null);
+  usageCalendar.set(null);
   usageModels.set([]);
   usageGroups.set([]);
   usageEndpoints.set([]);
@@ -152,20 +156,29 @@ async function readUsageRange(scope: UsageScope, keepContent: boolean): Promise<
   usageLoading.set(true);
   usageNotice.set("");
   usageUnsupported.set(false);
+  usageCalendarUnavailable.set(false);
   if (!keepContent) clearUsageRange();
   try {
-    const stats = await invokeCommand<Record<string, unknown>>("get_token_usage_statistics", {
-      timeRange: range,
-      granularity: granularityFor(range),
-      includeSubagent: true,
-      ...(timeZone ? { timeZone } : {}),
-    }, { target });
-    if (current()) {
+    const calendar = range === USAGE_CALENDAR_RANGE;
+    const common = { includeSubagent: true, ...(timeZone ? { timeZone } : {}) };
+    const result = calendar
+      ? await invokeCommand<Record<string, unknown>>(USAGE_ACTIVITY_COMMAND,
+          { ...common, months: USAGE_ACTIVITY_MONTHS, includeStatistics: true }, { target })
+      : await invokeCommand<Record<string, unknown>>("get_token_usage_statistics",
+          { ...common, timeRange: range, granularity: granularityFor(range) }, { target });
+    if (!current()) return;
+    const activity = calendar ? readUsageActivity(result) : null;
+    const stats = (calendar ? result.statistics : result) as Record<string, unknown> | undefined;
+    // Older hosts still return the calendar. Never fill missing metrics with
+    // zeros or a different period's totals.
+    if (!stats) clearUsageRange();
+    usageCalendar.set(activity);
+    if (stats) {
       usageTotals.set({
         requests: number(stats.totalRequests),
         unknownRequests: number(stats.unknownUsageRequests),
         failedRequests: number(stats.failedRequests),
-        tokens: number(stats.totalTokens),
+        tokens: activity ? activity.totalTokens : number(stats.totalTokens),
         inputTokens: number(stats.totalInputTokens),
         outputTokens: number(stats.totalOutputTokens),
         cachedTokens: number(stats.totalCachedTokens),
@@ -181,7 +194,10 @@ async function readUsageRange(scope: UsageScope, keepContent: boolean): Promise<
   } catch (error) {
     if (!current()) return;
     const message = error instanceof Error ? error.message : String(error);
-    if (message.includes("token_usage_statistics_unsupported")) {
+    if (range === USAGE_CALENDAR_RANGE && isCommandUnavailable(error, USAGE_ACTIVITY_COMMAND)) {
+      clearUsageRange();
+      usageCalendarUnavailable.set(true);
+    } else if (message.includes("token_usage_statistics_unsupported")) {
       clearUsageRange();
       usageUnsupported.set(true);
     } else {
@@ -196,19 +212,17 @@ async function readUsageRange(scope: UsageScope, keepContent: boolean): Promise<
 }
 
 /** Refresh on entry, retaining the current device's figures during the read. */
-export async function loadUsage(): Promise<void> {
+export async function loadUsage(range = usageRange()): Promise<void> {
   const scope = usageScope();
-  const keepContent = sameUsageScope(scope, loadedScope);
+  const keepContent = sameUsageScope(scope, loadedScope) && range === usageRange();
   if (keepContent && usageLoading()) return;
+  if (!keepContent) {
+    usageEntryFilter.set("");
+    usageExpanded.set(false);
+  }
   loadedScope = scope;
-  await readUsageRange(scope, keepContent);
-}
-
-/** Switches the range and reads it again. */
-export async function chooseUsageRange(range: string): Promise<void> {
-  if (usageRange() === range || usageLoading()) return;
   usageRange.set(range);
-  await readUsageRange(usageScope(), false);
+  await readUsageRange(scope, keepContent);
 }
 
 /**

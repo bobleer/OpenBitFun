@@ -2967,12 +2967,23 @@ test("external agents report why a client cannot run, and the document is writte
   await app.waitFor("Install codex-acp to use this agent");
   expect(app.texts().join(" ")).not.toContain("@agentclientprotocol/");
 
+  expect(app.texts()).not.toContain("Permission requests");
+  const column = (id: string) => {
+    const { x, width } = app.layout("id:acp-" + id)!;
+    return { x, width };
+  };
+  const picker = column("permission-opencode");
+  expect(picker.width).toBeGreaterThan(0);
+  expect(column("permission-codex")).toEqual(picker);
+  expect(column("download-codex")).toEqual(column("stop-opencode"));
+
   // The adapter download refreshes the requirements before updating the row.
   await app.press("Download adapter");
   expect(adapterDownloads).toEqual([{ clientId: "codex" }]);
   await app.waitFor("Install codex-acp to use this agent", { state: "gone" });
   await app.waitFor("text:Disabled");
   await app.waitFor("text:Download adapter", { state: "gone" });
+  expect(column("permission-codex")).toEqual(picker);
 
   await app.press("acp-json-toggle");
   await app.waitFor("acp-json");
@@ -2990,7 +3001,7 @@ test("external agents report why a client cannot run, and the document is writte
   await app.waitFor("No agents configured. Add an ACP agent in the JSON configuration.");
   await app.waitFor("acp-json-modal", { state: "gone" });
   expect(backend.acpSaves).toEqual([empty]);
-  expect(app.shows("acp-permission-opencode")).toBe(false);
+  expect(app.shows("id:acp-permission-opencode")).toBe(false);
 
   await app.press("acp-json-toggle");
   await app.waitFor("acp-json");
@@ -3026,6 +3037,10 @@ test("ACP presets require an explicit add and stop offering configured agents", 
   await app.press("id:acp-add-preset");
   await app.waitUntil(() => writes.length > 0 && app.enabled("id:acp-preset-select"));
   expect(writes).toEqual(["codex"]);
+  const preset = app.layout("id:acp-preset-select")!;
+  const permission = app.layout("id:acp-permission-codex")!;
+  expect(permission.x).toBe(preset.x);
+  expect(permission.width).toBe(preset.width);
   expect(app.enabled("id:acp-add-preset")).toBe(false);
   await app.press("id:acp-preset-select");
   await app.waitFor("acp-preset-claude-code");
@@ -3054,6 +3069,8 @@ test("usage draws the host's totals for the chosen range", async () => {
   await app.waitFor("id:usage-input-tokens >> text:90.0K");
   await app.waitFor("id:usage-output-tokens >> text:30.0K");
   await app.waitFor("id:usage-requests >> text:42");
+  expect(app.shows("id:usage-cache-rate")).toBe(false);
+  await app.press("id:usage-details-toggle");
   await app.waitFor("id:usage-cache-rate >> text:50.0%");
   await app.waitFor("id:usage-cache-tokens >> text:40.0K");
   await app.waitFor("id:usage-cache-writes >> text:5.0K");
@@ -3062,8 +3079,7 @@ test("usage draws the host's totals for the chosen range", async () => {
   await app.waitFor("30 req · 100K tokens");
   await app.waitFor("cache 50%");
 
-  // The range decides the bucketing the host is asked for; the fixed activity
-  // window below it asks for days whatever the range is.
+  // A period read supplies both the summary and the chart.
   expect(backend.usageRequests[0]).toMatchObject({ timeRange: "thisMonth", granularity: "day", includeSubagent: true });
   await app.press("id:usage-range-select");
   await app.press("label:usage-range-today");
@@ -3078,57 +3094,74 @@ test("usage draws the host's totals for the chosen range", async () => {
   });
 });
 
-test("Activity & usage switches between the host’s six-month calendar and period statistics", async () => {
-  const backend = createBackend({ usageActivity: fixtureUsageActivity(new Date("2026-06-01T00:00:00Z")) });
+test("the usage range replaces the trend with a six-month calendar and matching statistics", async () => {
+  const activity = fixtureUsageActivity(new Date("2026-06-01T00:00:00Z"));
+  const backend = createBackend({ usageActivity: { ...activity, statistics: {
+    totalRequests: 9, totalInputTokens: 3100, totalOutputTokens: 900,
+    byModel: [{ key: "history", name: "History model", tokens: 4_000, requests: 9 }],
+  } } });
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await app.press("Settings");
   await app.press("nav-settings-page-usage");
-  await app.press("id:usage-tab-activity");
-  await app.waitFor("settings-activity-heatmap");
+  await app.waitFor("usage-trend");
+  expect(app.shows("id:usage-tab-activity")).toBe(false);
+  await app.press("id:usage-range-select");
+  await app.press("label:usage-range-lastSixMonths");
+  await app.waitFor("usage-activity-heatmap");
   await app.waitFor("2025-12-01 – 2026-06-01");
-  await app.waitFor("settings-activity-summary >> text:4.0K");
-  expect(backend.usageRequests.find(call => call.command === "get_token_usage_activity"))
-    .toMatchObject({ months: 6, includeSubagent: true });
-  const width = app.layout("settings-activity-heatmap")!.width;
+  await app.waitFor("id:usage-total-tokens >> text:4.0K");
+  await app.waitFor("id:usage-requests >> text:9");
+  await app.waitFor("Active days · 2");
+  await app.waitFor("History model");
+  expect(app.shows("usage-trend")).toBe(false);
+  expect(app.shows("primary-large · openai")).toBe(false);
+  expect(backend.usageRequests.filter(call => call.command === "get_token_usage_activity")).toMatchObject([
+    { months: 6, includeSubagent: true, includeStatistics: true },
+  ]);
+  const width = app.layout("usage-activity-heatmap")!.width;
   expect(width).toBeGreaterThan(app.layout("settings-activity-summary")!.width * 0.85);
-  await app.hover("settings-activity-heatmap");
+  await app.hover("usage-activity-heatmap");
   await app.waitUntil(() => app.texts().some(text => /^2026-\d{2}-\d{2} · [\d,]+ tokens$/.test(text)));
-  await app.press("id:usage-tab-statistics");
-  await app.waitFor("id:usage-range-select");
-  expect(app.shows("settings-activity-heatmap")).toBe(false);
-  await app.waitUntil(() => app.enabled("id:usage-range-select"));
   await app.press("id:usage-range-select");
   await app.press("label:usage-range-today");
+  await app.waitFor("usage-trend");
+  expect(app.shows("usage-activity-heatmap")).toBe(false);
+  expect(app.shows("History model")).toBe(false);
   await app.waitUntil(() => app.enabled("label:usage-reload"));
   await app.press("label:usage-reload");
   await app.waitUntil(() => backend.usageRequests.filter(call => call.timeRange === "today").length === 2);
   expect(backend.usageRequests.filter(call => call.command === "get_token_usage_activity")).toHaveLength(1);
 });
 
-test("a host that refuses the activity window keeps the range and says why", async () => {
+test("a failed calendar read keeps the selector available without stale totals", async () => {
   const backend = createBackend({ usageActivity: null });
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
-
   await app.press("Settings");
   await app.press("nav-settings-page-usage");
-  await app.press("id:usage-tab-activity");
+  await app.press("id:usage-range-select");
+  await app.press("label:usage-range-lastSixMonths");
   await app.waitFor("the host answered the range but not the activity window");
-  expect(app.shows("settings-activity-heatmap")).toBe(false);
-  await app.press("id:usage-tab-statistics");
+  expect(app.shows("usage-activity-heatmap")).toBe(false);
+  expect(app.shows("id:usage-total-tokens")).toBe(false);
+  await app.press("id:usage-range-select");
+  await app.press("label:usage-range-thisMonth");
   await app.waitFor("id:usage-total-tokens >> text:120K");
 });
 
-test("a host older than the activity view model asks for an update instead of keying days here", async () => {
-  const backend = createBackend({ usageActivityCommand: false });
+test("older devices can still show the calendar without claiming a monthly breakdown", async () => {
+  const backend = createBackend();
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
-
   await app.press("Settings");
   await app.press("nav-settings-page-usage");
-  await app.press("id:usage-tab-activity");
-  await app.waitFor("Update OpenBitFun on this device to see its activity.");
-  expect(app.shows("settings-activity-heatmap")).toBe(false);
-  await app.press("id:usage-tab-statistics");
   await app.waitFor("id:usage-total-tokens >> text:120K");
+  await app.press("id:usage-range-select");
+  await app.press("label:usage-range-lastSixMonths");
+  await app.waitFor("usage-activity-heatmap");
+  await app.waitFor("id:usage-total-tokens >> text:4.0K");
+  await app.waitFor("Update OpenBitFun on this device for the model and request breakdown for this period.");
+  expect(app.shows("id:usage-requests")).toBe(false);
+  expect(app.shows("id:usage-details-toggle")).toBe(false);
+  expect(app.shows("primary-large · openai")).toBe(false);
 });
 
 test("a host that offers no usage statistics says so instead of showing zeros", async () => {
@@ -3194,7 +3227,8 @@ test("usage lists the busiest five rows and offers the rest", async () => {
   await app.waitFor("Show all 6");
   expect(app.texts()).not.toContain("model-5");
 
-  // The endpoint totals the desktop lists under its detail rows.
+  expect(app.shows("By endpoint")).toBe(false);
+  await app.press("id:usage-details-toggle");
   await app.waitFor("By endpoint");
   await app.waitFor("responses · openai");
 });

@@ -46,12 +46,7 @@ import { isRemoteWorkspace } from "../shared/workspaceUtils";
 import { errorMessageOf } from "../shared/errorUtils";
 import { SnapshotColumns, SnapshotMetrics, SnapshotWorkspaceRow, UnidentifiedSnapshots } from "./SnapshotStorageView";
 import { ImageGenerationSettings } from "./ImageGenerationSettings";
-import {
-  fetchUsageActivity,
-  UsageActivityUnavailable,
-  type UsageActivityCell,
-  type UsageActivityView,
-} from "../usageActivity";
+import type { UsageActivityCell, UsageActivityView } from "../usageActivity";
 import { StateMark, deviceGlyphIcon, stateColor } from "../ui/fleet";
 import { CaptionDragStrip } from "../ui/titleBar";
 import { AccountDevicesPage } from "./AccountDevicesPage";
@@ -675,15 +670,17 @@ import {
   type AuxPaneDisplayMode,
 } from "../state";
 import {
+  USAGE_CALENDAR_RANGE,
   USAGE_DISTRIBUTIONS,
   USAGE_RANGES,
   chooseUsageDistribution,
-  chooseUsageRange,
   loadUsage,
   setUsageEntryFilter,
   toggleUsageExpanded,
   usageBuckets,
   usageCacheHitRate,
+  usageCalendar,
+  usageCalendarUnavailable,
   usageDistribution,
   usageEndpoints,
   usageEntryFilter,
@@ -1454,6 +1451,7 @@ const USAGE_RANGE_KEYS: Record<string, MessageKey> = {
   today: "settings.usage.rangeToday",
   thisWeek: "settings.usage.rangeWeek",
   thisMonth: "settings.usage.rangeMonth",
+  [USAGE_CALENDAR_RANGE]: "settings.usage.lastSixMonths",
   all: "settings.usage.rangeAll",
 };
 
@@ -3977,6 +3975,26 @@ function McpSection() {
   );
 }
 
+/** Keep the action column even for an idle agent, so changing its state never moves the picker. */
+function AcpSettingsRow(props: {
+  label: string;
+  description?: string;
+  marker?: JSX.Element;
+  first?: boolean;
+  picker: JSX.Element;
+  pickerHint?: string;
+  children?: JSX.Element;
+}) {
+  return <ConfigRow label={props.label} description={props.description} labelTrailing={props.marker}
+    topDivider={!props.first} divider={false} padding={space.md}
+    controlWidth={textSize(320)} controlStyle={{ flexWrap: "nowrap", gap: space.sm }}>
+    <View tooltip={props.pickerHint} style={{ flex: 1, minWidth: 0 }}>{props.picker}</View>
+    <View style={{ width: textSize(currentLocale() === "en-US" ? 144 : 108), maxWidth: "46%", flexShrink: 0, gap: space.xs }}>
+      {props.children}
+    </View>
+  </ConfigRow>;
+}
+
 /** Choosing a preset is a draft. Adding it explicitly updates the device's agent list. */
 function AcpPresetRow() {
   const choice = signal("");
@@ -3987,20 +4005,19 @@ function AcpPresetRow() {
     await addAcpPreset(id);
     if (!preset()) choice.set("");
   };
-  return <ConfigRow label={tr("settings.acp.availablePresets")} topDivider divider={false}
-    controlWidth={320} controlStyle={{ flexWrap: "nowrap" }} padding={space.md}>
-    <View style={{ flex: 1, minWidth: 0 }}>
+  return <AcpSettingsRow label={tr("settings.acp.availablePresets")}
+    picker={
       <SelectDropdown size="sm" fullWidth align="end" testID="acp-preset-select"
         accessibilityLabel={tr("settings.acp.availablePresets")} placeholder={tr("settings.acp.choosePreset")}
         value={preset()?.id ?? null} disabled={Boolean(acpBusy()) || acpProbing()}
         options={availableAcpPresets().map(item => ({
           value: item.id, label: item.presetName, accessibilityLabel: "acp-preset-" + item.id,
         }))} onChange={choice.set} />
-    </View>
-    <Button size="sm" variant="primary" leadingIcon="plus" label={tr("common.add")}
+    }>
+    <Button size="sm" fullWidth variant="primary" leadingIcon="plus" label={tr("common.add")}
       testID="acp-add-preset" disabled={!preset() || Boolean(acpBusy()) || acpProbing()}
       loading={Boolean(choice()) && acpBusy() === choice()} onPress={() => void add()} />
-  </ConfigRow>;
+  </AcpSettingsRow>;
 }
 
 function AcpSection() {
@@ -4057,48 +4074,18 @@ function AcpSection() {
           </If>
           <Each of={acpClients()} key={client => client.id}>
             {(client, index) => (
-              <View
-                style={{
-                  ...configInlineRowStyle,
-                  flexWrap: "wrap",
-                  gap: space.md,
-                  paddingHorizontal: SETTINGS_ROW_INSET,
-                  paddingVertical: space.md,
-                  minHeight: SETTINGS_ROW_MIN,
-                  position: "relative",
-                  ...paintTransition(MOTION_DURATION.fast),
-                }}
-                hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
-              >
-                <If when={index() !== 0}>
-                  <RowSeparator edge="top" />
-                </If>
-                <View style={{ alignSelf: "flex-start", height: settingsRowLabelLineHeight(), justifyContent: "center" }}>
+              <AcpSettingsRow first={index() === 0} label={client().name || client().id}
+                description={acpRowStatus(client())}
+                marker={<>
                   <StateMark state={client().status === "running" || client().status === "starting" ? "working"
                     : acpProbes()[client().id]?.runnable === false ? "needs_you" : "idle"} size={12} />
-                </View>
-                <View style={{ flex: 1, minWidth: 180, gap: space.hair }}>
-                  <Text
-                    style={{
-                      ...textStyle("body"),
-                      fontWeight: "500",
-                      numberOfLines: 1,
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {client().name || client().id}
-                  </Text>
                   <If when={!client().enabled && acpProbes()[client().id]?.runnable === false}>
                     <Text style={textStyle("caption")}>{tr("common.disabled")}</Text>
                   </If>
-                  <Text style={textStyle("caption", { color: palette().textSecondary })}>
-                    {acpRowStatus(client())}
-                  </Text>
-                </View>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", flexShrink: 1, minWidth: 0, gap: space.sm }}>
-                  <Text style={textStyle("caption")}>{tr("settings.acp.permissions")}</Text>
-                  <SelectDropdown
-                    size="sm"
+                </>}
+                pickerHint={tr("settings.acp.permissions")}
+                picker={
+                  <SelectDropdown size="sm" fullWidth
                     value={client().permissionMode || "ask"}
                     options={ACP_PERMISSION_MODES.map(mode => ({
                       value: mode,
@@ -4106,42 +4093,30 @@ function AcpSection() {
                         : mode === "reject_once" ? tr("settings.acp.permissionRejectOnce") : tr("settings.acp.permissionAsk"),
                       accessibilityLabel: `acp-permission-${client().id}-${mode}`,
                     }))}
-                    accessibilityLabel={`acp-permission-${client().id}`}
+                    testID={`acp-permission-${client().id}`}
+                    accessibilityLabel={`${client().name || client().id} · ${tr("settings.acp.permissions")}`}
                     disabled={Boolean(acpBusy())}
-                    minWidth={settingsCompact() ? 120 : 144}
                     align="end"
                     onChange={mode => void setAcpPermissionMode(client().id, mode)}
                   />
-                  <If when={client().status === "running" || client().status === "starting"}>
-                    <Button
-                      label={tr("common.stop")}
-                      variant="ghost"
-                      disabled={Boolean(acpBusy())}
-                      size="sm"
-                      accessibilityLabel={`acp-stop-${client().id}`}
-                      onPress={() => void stopAcpClient(client().id)}
-                    />
-                  </If>
-                  <If when={acpProbes()[client().id]?.cliInstallable && !acpProbes()[client().id]?.tool?.installed}>
-                    <Button
-                      label={
-                        acpBusy() === client().id
-                          ? tr("common.installing")
-                          : tr("settings.acp.installCli")
-                      }
-                      variant="ghost"
-                      disabled={Boolean(acpBusy())}
-                      size="sm"
-                      accessibilityLabel={`acp-install-${client().id}`}
-                      onPress={() => void installAcpClient(client().id)}
-                    />
-                  </If>
-                  <If when={acpProbes()[client().id]?.adapter?.installed === false}>
-                    <Button label={tr("settings.acp.downloadAdapter")} size="sm" variant="ghost"
-                      disabled={!!acpBusy()} onPress={() => void downloadAcpAdapter(client().id)} />
-                  </If>
-                </View>
-              </View>
+                }>
+                <If when={client().status === "running" || client().status === "starting"}>
+                  <Button label={tr("common.stop")} variant="ghost" size="sm" fullWidth
+                    testID={`acp-stop-${client().id}`} disabled={Boolean(acpBusy())}
+                    onPress={() => void stopAcpClient(client().id)} />
+                </If>
+                <If when={acpProbes()[client().id]?.cliInstallable && !acpProbes()[client().id]?.tool?.installed}>
+                  <Button label={acpBusy() === client().id ? tr("common.installing") : tr("settings.acp.installCli")}
+                    variant="ghost" size="sm" fullWidth
+                    testID={`acp-install-${client().id}`} disabled={Boolean(acpBusy())}
+                    onPress={() => void installAcpClient(client().id)} />
+                </If>
+                <If when={acpProbes()[client().id]?.adapter?.installed === false}>
+                  <Button label={tr("settings.acp.downloadAdapter")} size="sm" variant="ghost" fullWidth
+                    testID={`acp-download-${client().id}`} disabled={Boolean(acpBusy())}
+                    onPress={() => void downloadAcpAdapter(client().id)} />
+                </If>
+              </AcpSettingsRow>
             )}
           </Each>
           <If when={acpSupported() === true && !acpListError() && availableAcpPresets().length > 0}>
@@ -4194,8 +4169,199 @@ const trendBars = computed<UsageTrendPlotRow[]>(() => {
   });
 });
 
-/** The calendar and the period totals have different time windows and load independently. */
-function ActivityCalendar(props: { activity: UsageActivityView; label: string }) {
+function UsagePeriodControls() {
+  return <View style={{ ...configInlineRowStyle, gap: space.sm, marginLeft: "auto" }}>
+    <SelectDropdown
+      size="sm"
+      align="end"
+      testID="usage-range-select"
+      accessibilityLabel={tr("settings.usage.rangeLabel")}
+      value={usageRange()}
+      disabled={usageUnsupported()}
+      options={USAGE_RANGES.map(range => ({
+        value: range.value,
+        label: USAGE_RANGE_KEYS[range.value] ? tr(USAGE_RANGE_KEYS[range.value]) : range.label,
+        accessibilityLabel: `usage-range-${range.value}`,
+      }))}
+      onChange={value => {
+        if (value !== usageRange()) void loadUsage(value);
+        if (activeSettingsAnchor() === "activity") activeSettingsAnchor.set(null);
+      }}
+    />
+    <IconButton icon="refresh" size="sm" tooltip={tr("settings.usage.reload")}
+      accessibilityLabel="usage-reload" disabled={usageLoading()} onPress={() => void loadUsage()} />
+  </View>;
+}
+
+function UsageTrend() {
+  const hoveredUsageTrendIdx = signal<number | null>(null);
+  effect(() => {
+    usageBuckets();
+    hoveredUsageTrendIdx.set(null);
+  });
+  const hourly = (): boolean => usageGranularity() === "hour";
+  const hoveredTrendRow = (): UsageTrendPlotRow | null => {
+    const idx = hoveredUsageTrendIdx();
+    if (idx === null) return null;
+    return trendBars()[idx] ?? null;
+  };
+  return <View style={{ minWidth: 0, gap: space.sm }} accessibilityLabel="usage-trend">
+    <View style={{ ...configInlineRowStyle, justifyContent: "space-between", gap: space.sm, flexWrap: "wrap" }}>
+      <Text style={textStyle("caption")}>{tr(hourly() ? "settings.usage.trendHourly" : "settings.usage.trendDaily")}</Text>
+      <If
+        when={hoveredTrendRow()}
+        else={
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+              <View
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: radii.xs,
+                  backgroundColor: palette().accent,
+                }}
+              />
+              <Text style={textStyle("micro")}>{tr("settings.usage.output")}</Text>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+              <View
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: radii.xs,
+                  backgroundColor: palette().accentBorder,
+                }}
+              />
+              <Text style={textStyle("micro")}>{tr("settings.usage.input")}</Text>
+            </View>
+          </View>
+        }
+      >
+        {row => (
+          <Text
+            style={{
+              ...textStyle("caption", { color: palette().text, tabular: true }),
+              fontWeight: "600",
+            }}
+          >
+            {tr("settings.usage.trendHover", {
+              bucket: formatBucket(row().bucket, hourly()),
+              input: formatTokens(row().inputTokens) || "0",
+              output: formatTokens(row().outputTokens) || "0",
+              total: formatTokens(row().totalTokens) || "0",
+            })}
+          </Text>
+        )}
+      </If>
+    </View>
+    <View style={{ paddingLeft: 48, paddingRight: space.sm, paddingTop: space.sm, paddingBottom: space.xl }}>
+      <Plot<UsageTrendPlotRow>
+        data={trendBars()}
+        xScale={{
+          type: "band",
+          paddingInner: 0.38,
+          paddingOuter: 0.14,
+          maxBandWidth: 40,
+        }}
+        yScale={{
+          type: "linear",
+          domain: trendBars().some(b => b.totalTokens > 0) ? undefined : [0, 1],
+        }}
+        crossLineStyle={{
+          backgroundColor: palette().surfaceSubtle,
+          borderRadius: radii.xs,
+        }}
+        accessibilityLabel="usage-trend-chart"
+        onHoverChange={event => hoveredUsageTrendIdx.set(event.index)}
+        style={{ width: "100%", height: 140 }}
+      >
+        <Grid
+          ticks={4}
+          style={{
+            stroke: palette().borderSubtle,
+            strokeWidth: 1,
+            strokeDasharray: "3 3",
+          }}
+        />
+        <PlotAxis
+          placement="left"
+          ticks={4}
+          format={value => (value <= 0 ? "0" : formatTokens(value))}
+          labelStyle={{
+            ...textStyle("micro", { tabular: true }),
+            paddingRight: space.sm,
+          }}
+        />
+        <PlotAxis
+          placement="bottom"
+          ticks={Math.min(settingsCompact() ? 3 : 6, Math.max(1, trendBars().length))}
+          format={value => {
+            const row = trendBars()[Math.round(value)];
+            return row ? row.shortLabel : "";
+          }}
+          labelStyle={{
+            ...textStyle("micro", { tabular: true }),
+            paddingTop: space.sm,
+          }}
+        />
+        <Bar
+          stack="tokens"
+          value="inputTokens"
+          cornerRadii={{ bottomLeft: radii.xs, bottomRight: radii.xs }}
+          inactiveOpacity={0.42}
+          style={{ fill: palette().accentBorder }}
+        />
+        <Bar
+          stack="tokens"
+          value="outputTokens"
+          cornerRadii={{ topLeft: radii.xs, topRight: radii.xs }}
+          inactiveOpacity={0.42}
+          style={{ fill: palette().accent }}
+        />
+      </Plot>
+    </View>
+  </View>;
+}
+
+function UsageSummaryMetric(props: { testID: string; label: string; value: string }) {
+  return <View testID={props.testID} style={{ minWidth: 0, flexGrow: 1, flexBasis: settingsCompact() ? "45%" : "21%", gap: space.xs }}>
+    <Text style={textStyle("caption", { color: palette().textSecondary })}>{props.label}</Text>
+    <Text style={textStyle("sectionTitle", { tabular: true })}>{props.value}</Text>
+  </View>;
+}
+
+function UsageSummary() {
+  const totals = usageTotals;
+  const calendar = usageCalendar;
+  return <View style={{ gap: space.lg, padding: SETTINGS_ROW_INSET }}>
+    <View accessibilityLabel="settings-activity-summary" style={{
+      flexDirection: "row", flexWrap: "wrap", gap: space.md,
+    }}>
+      <UsageSummaryMetric testID="usage-total-tokens" label={tr("settings.usage.total")}
+        value={formatTokens(totals()?.tokens ?? calendar()?.totalTokens ?? 0)} />
+      <If when={totals()}>
+        {stats => <>
+          <UsageSummaryMetric testID="usage-input-tokens" label={tr("settings.usage.inputTokens")} value={formatTokens(stats().inputTokens)} />
+          <UsageSummaryMetric testID="usage-output-tokens" label={tr("settings.usage.outputTokens")} value={formatTokens(stats().outputTokens)} />
+          <UsageSummaryMetric testID="usage-requests" label={tr("settings.usage.requests")} value={formatCount(stats().requests)} />
+        </>}
+      </If>
+      <If when={totals() ? null : calendar()}>
+        {grid => <UsageSummaryMetric testID="usage-active-days" label={tr("settings.activity.activeDays")} value={formatCount(grid().activeDays)} />}
+      </If>
+    </View>
+    <If when={totals() && (totals()!.failedRequests > 0 || totals()!.unknownRequests > 0)}>
+      <Text style={textStyle("caption")}>{tr("settings.usage.failedUnknown", {
+        failed: formatCount(totals()!.failedRequests), unknown: formatCount(totals()!.unknownRequests),
+      })}</Text>
+    </If>
+    <If when={calendar()} else={<If when={trendBars().length > 0}><UsageTrend /></If>}>
+      {grid => <ActivityCalendar activity={grid()} />}
+    </If>
+  </View>;
+}
+
+function ActivityCalendar(props: { activity: UsageActivityView }) {
   const day = signal<UsageActivityCell | null>(null);
   effect(() => {
     props.activity;
@@ -4203,23 +4369,15 @@ function ActivityCalendar(props: { activity: UsageActivityView; label: string })
   });
   const span = () => props.activity.startDate && props.activity.endDate
     ? `${props.activity.startDate} – ${props.activity.endDate}` : tr("settings.usage.lastSixMonths");
-  const metric = (label: MessageKey, value: () => string) => (
-    <View style={{ minWidth: 0, gap: space.hair }}>
-      <Text style={textStyle("caption", { color: palette().textSecondary })}>{tr(label)}</Text>
-      <Text style={textStyle("sectionTitle", { tabular: true })}>{value()}</Text>
-    </View>
-  );
   return (
-    <ConfigSection title={tr("settings.usage.activityHeading", { span: tr("settings.usage.lastSixMonths") })}
-      extra={<If when={scopeDeviceName()}>{name => <RowValue text={name()} />}</If>}
-      bodyPadding={SETTINGS_ROW_INSET} bodyStyle={{ gap: space.md }}>
-      <View accessibilityLabel="settings-activity-summary" style={{
-        flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.xl,
-      }}>
-        {metric("settings.usage.total", () => formatTokens(props.activity.totalTokens))}
-        {metric("settings.activity.activeDays", () => formatCount(props.activity.activeDays))}
+    <View style={{ gap: space.sm }}>
+      <View style={{ ...configInlineRowStyle, flexWrap: "wrap", justifyContent: "space-between", gap: space.sm }}>
+        <Text style={textStyle("caption")}>{tr("settings.usage.calendar")}</Text>
+        <If when={usageTotals()}>
+          <Text style={textStyle("caption", { tabular: true })}>{tr("settings.usage.activeDayCount", { count: formatCount(props.activity.activeDays) })}</Text>
+        </If>
       </View>
-      <UsageCalendar compact activity={props.activity} label={props.label} onHoverDay={day.set} />
+      <UsageCalendar compact activity={props.activity} label="usage-activity-heatmap" onHoverDay={day.set} />
       <View style={{ ...configInlineRowStyle, flexWrap: "wrap", justifyContent: "space-between", gap: space.sm }}>
         <Text tooltip={props.activity.timeZone ? tr("settings.usage.activityPeriod", { zone: props.activity.timeZone }) : undefined}
           style={textStyle("caption", { color: day() ? palette().text : palette().textSecondary, tabular: true })}>
@@ -4229,7 +4387,10 @@ function ActivityCalendar(props: { activity: UsageActivityView; label: string })
           <CalendarHeatmapLegend compact colors={usageCalendarColors(true)} start={tr("common.less")} end={tr("common.more")} />
         </UiTheme.Provider>
       </View>
-    </ConfigSection>
+      <If when={!usageTotals()}>
+        <Text style={textStyle("caption")}>{tr("settings.usage.calendarOnly")}</Text>
+      </If>
+    </View>
   );
 }
 
@@ -4254,71 +4415,41 @@ function UsageSection() {
   effect(() => {
     deviceContext();
     backendConnection();
-    untracked(() => void loadUsage());
+    const calendarLink = activeSettingsAnchor() === "activity";
+    untracked(() => void loadUsage(calendarLink ? USAGE_CALENDAR_RANGE : usageRange()));
   });
-  const hoveredUsageTrendIdx = signal<number | null>(null);
-  effect(() => {
-    usageBuckets();
-    hoveredUsageTrendIdx.set(null);
-  });
-  const hourly = (): boolean => usageGranularity() === "hour";
   const hasUsage = () => (usageTotals()?.requests ?? 0) > 0;
-  const hoveredTrendRow = (): UsageTrendPlotRow | null => {
-    const idx = hoveredUsageTrendIdx();
-    if (idx === null) return null;
-    return trendBars()[idx] ?? null;
-  };
+  const hourly = () => usageGranularity() === "hour";
+  const details = signal(false);
+  const showFilter = () => usageVisibleRows().hidden || Boolean(usageEntryFilter());
   const distributionPeak = (): number =>
     usageVisibleRows().rows.reduce((max, row) => Math.max(max, row.tokens), 0);
   return (
     <View style={{ gap: layout.sectionGap }}>
-      <SettingsSection title={tr("settings.usage.overview")} flush
-        notice={usageNotice()} onDismissNotice={() => usageNotice.set("")}
-        extra={<View style={{ ...configInlineRowStyle, gap: space.sm }}>
-          <SelectDropdown
-            size="sm"
-            align="end"
-            testID="usage-range-select"
-            accessibilityLabel={tr("settings.usage.rangeLabel")}
-            value={usageRange()}
-            disabled={usageLoading() || usageUnsupported()}
-            options={USAGE_RANGES.map(range => ({
-              value: range.value,
-              label: USAGE_RANGE_KEYS[range.value] ? tr(USAGE_RANGE_KEYS[range.value]) : range.label,
-              accessibilityLabel: `usage-range-${range.value}`,
-            }))}
-            onChange={value => void chooseUsageRange(value)}
-          />
-          <IconButton icon="refresh" size="sm" tooltip={tr("settings.usage.reload")}
-            accessibilityLabel="usage-reload" disabled={usageLoading()} onPress={() => void loadUsage()} />
-        </View>}>
-        <If when={usageUnsupported()}>
-          <SectionFootnote text={tr("settings.usage.unsupported")} />
-        </If>
-        <If when={usageLoading() && !usageTotals()}><SettingsLoadingLine /></If>
-        <If when={usageTotals()}>
-          {totals => (
-            <If when={totals().requests > 0} else={
-              <EmptyStateCard
-                icon="bar-chart"
-                title={tr(usageRange() === "all" ? "settings.usage.emptyTitle" : "settings.usage.periodEmptyTitle")}
-                subtitle={tr(usageRange() === "all" ? "settings.usage.emptyHint" : "settings.usage.periodEmptyHint")}
-              />
-            }>
-              <UsageMetricRow first testID="usage-total-tokens" label={tr("settings.usage.total")} value={formatTokens(totals().tokens)} />
-              <UsageMetricRow testID="usage-input-tokens" label={tr("settings.usage.inputTokens")} value={formatTokens(totals().inputTokens)} />
-              <UsageMetricRow testID="usage-output-tokens" label={tr("settings.usage.outputTokens")} value={formatTokens(totals().outputTokens)} />
-              <UsageMetricRow testID="usage-requests" label={tr("settings.usage.requests")} value={formatCount(totals().requests)}
-                description={totals().failedRequests > 0 || totals().unknownRequests > 0
-                  ? tr("settings.usage.failedUnknown", {
-                    failed: formatCount(totals().failedRequests),
-                    unknown: formatCount(totals().unknownRequests),
-                  })
-                  : undefined} />
-            </If>
-          )}
-        </If>
-      </SettingsSection>
+      <If when={usageNotice()}>
+        {message => <InlineBanner tone="danger" message={localizeHostError(message())}
+          actionLabel={tr("common.retry")} onAction={() => void loadUsage()} />}
+      </If>
+      <If when={usageUnsupported()}>
+        <UnsupportedNote title={tr("settings.page.usage")} message={tr("settings.usage.unsupported")} />
+      </If>
+      <If when={usageCalendarUnavailable()}>
+        <UnsupportedNote title={tr("settings.usage.calendar")} message={tr("settings.activity.updateNeeded")} />
+      </If>
+      <If when={usageLoading() && !usageTotals() && !usageCalendar()}><SettingsLoadingLine /></If>
+      <If when={usageTotals() || usageCalendar()}>
+        <SettingsSection title="" flush>
+          <If when={hasUsage() || (!usageTotals() && usageCalendar())} else={
+            <EmptyStateCard
+              icon="bar-chart"
+              title={tr(usageRange() === "all" ? "settings.usage.emptyTitle" : "settings.usage.periodEmptyTitle")}
+              subtitle={tr(usageRange() === "all" ? "settings.usage.emptyHint" : "settings.usage.periodEmptyHint")}
+            />
+          }>
+            <UsageSummary />
+          </If>
+        </SettingsSection>
+      </If>
 
       <If when={hasUsage() && (usageModels().length > 0 || usageGroups().length > 0)}>
         <SettingsSection title={tr("settings.usage.distribution")} flush extra={
@@ -4336,22 +4467,24 @@ function UsageSection() {
               onChange={value => chooseUsageDistribution(value)}
             />
         }>
-          <SettingsRow label={tr("common.filter")} first>
-            <SearchField
-              size="sm"
-              value={usageEntryFilter()}
-              onChange={setUsageEntryFilter}
-              placeholder={tr("settings.usage.filterRows")}
-              accessibilityLabel="usage-entry-filter"
-            />
-          </SettingsRow>
+          <If when={showFilter()}>
+            <SettingsRow label={tr("common.filter")} first>
+              <SearchField
+                size="sm"
+                value={usageEntryFilter()}
+                onChange={setUsageEntryFilter}
+                placeholder={tr("settings.usage.filterRows")}
+                accessibilityLabel="usage-entry-filter"
+              />
+            </SettingsRow>
+          </If>
           <If when={usageVisibleRows().total === 0}>
             <SectionFootnote text={tr("settings.usage.noMatchingRows")} />
           </If>
           <If when={usageVisibleRows().rows.length > 0}>
             <View>
               <Each of={usageVisibleRows().rows} key="index">
-                {entry => (
+                {(entry, index) => (
                   <View
                     style={{
                       gap: 6,
@@ -4364,48 +4497,26 @@ function UsageSection() {
                     }}
                     hoverStyle={{ backgroundColor: palette().surfaceSubtle }}
                   >
-                    <RowSeparator edge="top" />
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <Text
-                        style={{
-                          color: palette().text,
-                          fontSize: textSize(14),
-                          lineHeight: textLineHeight(14, 1.38),
-                          flex: 1,
-                          minWidth: 0,
-                          numberOfLines: 1,
-                          textOverflow: "ellipsis",
-                        }}
-                      >
+                    <If when={index() > 0 || showFilter()}><RowSeparator edge="top" /></If>
+                    <View style={{ flexDirection: settingsCompact() ? "column" : "row", alignItems: settingsCompact() ? "stretch" : "center",
+                      gap: settingsCompact() ? space.xs : space.sm }}>
+                      <Text style={{ ...textStyle("body"), flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}>
                         {`${entry().name}${entry().providerName ? ` · ${entry().providerName}` : ""}`}
                       </Text>
-                      <Text
-                        style={{
-                          flexShrink: 0,
-                          color: palette().textSecondary,
-                          fontSize: textSize(12),
-                          fontVariant: ["tabular-nums"],
-                        }}
-                      >
-                        {tr("settings.usage.rowMetrics", {
-                          requests: formatCount(entry().requests),
-                          tokens: formatTokens(entry().tokens),
-                        })}
-                      </Text>
-                      <If when={entry().cacheHitRate !== null}>
-                        <Text
-                          style={{
-                            flexShrink: 0,
-                            color: palette().textMuted,
-                            fontSize: textSize(12),
-                            fontVariant: ["tabular-nums"],
-                          }}
-                        >
-                          {tr("settings.usage.cacheBadge", {
-                            rate: formatPercent(entry().cacheHitRate, 0),
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm,
+                        marginLeft: settingsCompact() ? 0 : "auto" }}>
+                        <Text style={textStyle("caption", { tabular: true, color: palette().textSecondary })}>
+                          {tr("settings.usage.rowMetrics", {
+                            requests: formatCount(entry().requests),
+                            tokens: formatTokens(entry().tokens),
                           })}
                         </Text>
-                      </If>
+                        <If when={entry().cacheHitRate !== null}>
+                          <Text style={textStyle("caption", { tabular: true, color: palette().textMuted })}>
+                            {tr("settings.usage.cacheBadge", { rate: formatPercent(entry().cacheHitRate, 0) })}
+                          </Text>
+                        </If>
+                      </View>
                     </View>
                     <View
                       style={{
@@ -4449,128 +4560,18 @@ function UsageSection() {
       </If>
 
       <If when={hasUsage()}>
+        <SettingsSection title="" flush>
+          <ConfigRow label={tr("settings.usage.details")} testID="usage-details-toggle"
+            divider={false} expanded={details()} onPress={() => details.update(open => !open)}>
+            <If when={usageTotals() && usageCacheHitRate(usageTotals()!) !== null}>
+              <RowValue text={tr("settings.usage.cacheHitRate", { rate: formatPercent(usageCacheHitRate(usageTotals()!), 1) })} />
+            </If>
+            <View style={rotatingChevronStyle(details())}><Icon name="chevron-right" size={14} color={palette().textMuted} /></View>
+          </ConfigRow>
+        </SettingsSection>
+      </If>
+      <If when={hasUsage() && details()}>
         <View style={{ minWidth: 0, gap: layout.sectionGap }}>
-          <If when={trendBars().length > 0}>
-            <ConfigSection
-              title={tr(hourly() ? "settings.usage.trendHourly" : "settings.usage.trendDaily")}
-              bodyPadding={space.md}
-              extra={
-                <If
-                  when={hoveredTrendRow()}
-                  else={
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-                        <View
-                          style={{
-                            width: 8,
-                            height: 8,
-                            borderRadius: radii.xs,
-                            backgroundColor: palette().accent,
-                          }}
-                        />
-                        <Text style={textStyle("micro")}>{tr("settings.usage.output")}</Text>
-                      </View>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-                        <View
-                          style={{
-                            width: 8,
-                            height: 8,
-                            borderRadius: radii.xs,
-                            backgroundColor: palette().accentBorder,
-                          }}
-                        />
-                        <Text style={textStyle("micro")}>{tr("settings.usage.input")}</Text>
-                      </View>
-                    </View>
-                  }
-                >
-                  {row => (
-                    <Text
-                      style={{
-                        ...textStyle("caption", { color: palette().text, tabular: true }),
-                        fontWeight: "600",
-                      }}
-                    >
-                      {tr("settings.usage.trendHover", {
-                        bucket: formatBucket(row().bucket, hourly()),
-                        input: formatTokens(row().inputTokens) || "0",
-                        output: formatTokens(row().outputTokens) || "0",
-                        total: formatTokens(row().totalTokens) || "0",
-                      })}
-                    </Text>
-                  )}
-                </If>
-              }
-            >
-              <View style={{ paddingLeft: 48, paddingRight: space.sm, paddingTop: space.sm, paddingBottom: space.xl }}>
-                <Plot<UsageTrendPlotRow>
-                  data={trendBars()}
-                  xScale={{
-                    type: "band",
-                    paddingInner: 0.38,
-                    paddingOuter: 0.14,
-                    maxBandWidth: 40,
-                  }}
-                  yScale={{
-                    type: "linear",
-                    domain: trendBars().some(b => b.totalTokens > 0) ? undefined : [0, 1],
-                  }}
-                  crossLineStyle={{
-                    backgroundColor: palette().surfaceSubtle,
-                    borderRadius: radii.xs,
-                  }}
-                  accessibilityLabel="usage-trend-chart"
-                  onHoverChange={event => hoveredUsageTrendIdx.set(event.index)}
-                  style={{ width: "100%", height: 140 }}
-                >
-                  <Grid
-                    ticks={4}
-                    style={{
-                      stroke: palette().borderSubtle,
-                      strokeWidth: 1,
-                      strokeDasharray: "3 3",
-                    }}
-                  />
-                  <PlotAxis
-                    placement="left"
-                    ticks={4}
-                    format={value => (value <= 0 ? "0" : formatTokens(value))}
-                    labelStyle={{
-                      ...textStyle("micro", { tabular: true }),
-                      paddingRight: space.sm,
-                    }}
-                  />
-                  <PlotAxis
-                    placement="bottom"
-                    ticks={Math.min(6, Math.max(1, trendBars().length))}
-                    format={value => {
-                      const row = trendBars()[Math.round(value)];
-                      return row ? row.shortLabel : "";
-                    }}
-                    labelStyle={{
-                      ...textStyle("micro", { tabular: true }),
-                      paddingTop: space.sm,
-                    }}
-                  />
-                  <Bar
-                    stack="tokens"
-                    value="inputTokens"
-                    cornerRadii={{ bottomLeft: radii.xs, bottomRight: radii.xs }}
-                    inactiveOpacity={0.42}
-                    style={{ fill: palette().accentBorder }}
-                  />
-                  <Bar
-                    stack="tokens"
-                    value="outputTokens"
-                    cornerRadii={{ topLeft: radii.xs, topRight: radii.xs }}
-                    inactiveOpacity={0.42}
-                    style={{ fill: palette().accent }}
-                  />
-                </Plot>
-              </View>
-            </ConfigSection>
-          </If>
-
           <If when={usageTotals()}>
             {totals => (
               <SettingsSection title={tr("settings.usage.cache")} flush>
@@ -7855,58 +7856,6 @@ function InsightsReader() {
   );
 }
 
-function ActivityCalendarSection() {
-  const activityView = signal<UsageActivityView | null>(null);
-  const activityState = signal<"loading" | "ready" | "unsupported" | "failed">("loading");
-  const activityNote = signal("");
-  let read = 0;
-  cleanup(() => { read++; });
-  async function loadActivity() {
-    const ticket = ++read;
-    const target = deviceContext();
-    const connection = backendConnection();
-    const current = () => ticket === read && connection === backendConnection() && target === deviceContext();
-    activityView.set(null);
-    activityState.set("loading");
-    try {
-      const result = await fetchUsageActivity(undefined, { target });
-      if (!current()) return;
-      activityView.set(result);
-      activityState.set("ready");
-    } catch (error) {
-      if (!current()) return;
-      activityNote.set(errorMessageOf(error));
-      activityState.set(error instanceof UsageActivityUnavailable && error.reason === "host_outdated" ? "unsupported" : "failed");
-    }
-  }
-  effect(() => {
-    deviceContext();
-    backendConnection();
-    untracked(() => void loadActivity());
-  });
-  return (
-    <View style={{ gap: layout.sectionGap }} accessibilityLabel="settings-activity">
-      <If when={activityState() === "loading"}>
-        <Text style={textStyle("caption", { color: palette().textMuted })}>{tr("settings.loading")}</Text>
-      </If>
-      <If when={activityState() === "unsupported"}>
-        <UnsupportedNote title={tr("settings.page.activity")} message={tr("settings.activity.updateNeeded")} />
-      </If>
-      <If when={activityState() === "failed"}>
-        <InlineBanner
-          tone="danger"
-          message={localizeHostError(activityNote())}
-          actionLabel={tr("common.retry")}
-          onAction={() => void loadActivity()}
-        />
-      </If>
-      <If when={activityView()}>
-        {activity => <ActivityCalendar activity={activity()} label="settings-activity-heatmap" />}
-      </If>
-    </View>
-  );
-}
-
 /** Reports are controller-local. Never show the entry device's conversations under a peer's name. */
 function DeviceInsights() {
   const entry = () => fleetDeviceById(entryDeviceId() ?? "");
@@ -7928,13 +7877,10 @@ function DeviceInsights() {
 }
 
 function UsagePage() {
-  const tab = () => {
-    const anchor = activeSettingsAnchor();
-    return anchor === "activity" || anchor === "insights" ? anchor : "usage";
-  };
+  const tab = () => activeSettingsAnchor() === "insights" ? "insights" : "usage";
   // Search and the legacy Activity link should land at the tabs, with the selected view visible.
   return <View style={{ minWidth: 0, gap: layout.sectionGap }}>
-    <View ref={node => {
+    <View style={{ ...configInlineRowStyle, flexWrap: "wrap", gap: space.sm }} ref={node => {
       registerSectionAnchor("activity", node);
       registerSectionAnchor("insights", node);
     }}>
@@ -7943,12 +7889,11 @@ function UsagePage() {
         onChange={value => activeSettingsAnchor.set(value === "usage" ? null : value)}
         options={[
           { value: "usage", label: tr("settings.usage.statistics"), testID: "usage-tab-statistics" },
-          { value: "activity", label: tr("settings.usage.calendar"), testID: "usage-tab-activity" },
           { value: "insights", label: tr("settings.usage.insights"), testID: "usage-tab-insights" },
         ]} />
+      <If when={tab() === "usage"}><UsagePeriodControls /></If>
     </View>
     <If when={tab() === "usage"}><UsageSection /></If>
-    <If when={tab() === "activity"}><ActivityCalendarSection /></If>
     <If when={tab() === "insights"}><DeviceInsights /></If>
   </View>;
 }

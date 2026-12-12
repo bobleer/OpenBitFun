@@ -550,17 +550,46 @@ test("usage ignores a delayed period from the previous device and only reads the
   const app = await open(HARNESS, { ...DESKTOP, host: { handlers: host.handlers } });
   await app.press("nav-settings-page-usage");
   await app.waitUntil(() => delayed.length === 1);
-  expect(app.enabled("id:usage-range-select")).toBe(false);
+  expect(app.enabled("id:usage-range-select")).toBe(true);
   await app.press("settings-scope-chip");
   await app.press("settings-scope-device-dev-b");
   await app.waitFor("id:usage-total-tokens >> text:120K");
-  expect(app.shows("settings-activity-heatmap")).toBe(false);
+  expect(app.shows("usage-activity-heatmap")).toBe(false);
   await app.host.send("openbitfun.obpFrames", delayed);
 
   expect(app.shows("id:usage-total-tokens >> text:120K")).toBe(true);
   expect(app.shows("text:999K")).toBe(false);
   expect(host.fleetCalls.filter(call => call.target === "dev-b" && call.command.startsWith("get_token_usage_"))
     .map(call => call.command).sort()).toEqual(["get_token_usage_statistics"]);
+});
+
+test("a slow six-month calendar cannot overwrite a newer selection or block the range picker", async () => {
+  const host = fleetObpHost(createBackend(), {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" }, navigator: fleetNavigator(),
+  });
+  const send = host.handlers["openbitfun.obpSend"];
+  const delayed: string[] = [];
+  host.handlers["openbitfun.obpSend"] = data => {
+    const frame = JSON.parse((data as { frame: string }).frame);
+    const request = frame.params?.args?.request;
+    if (frame.params?.command !== "fleet_call" || request?.command !== "get_token_usage_activity") return send(data);
+    delayed.push(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: fixtureUsageActivity() }));
+    return [];
+  };
+  const app = await open(HARNESS, { ...DESKTOP, host: { handlers: host.handlers } });
+  await app.press("nav-settings-page-usage");
+  await app.waitFor("id:usage-total-tokens");
+  await app.press("id:usage-range-select");
+  await app.press("label:usage-range-lastSixMonths");
+  await app.waitUntil(() => delayed.length === 1);
+  expect(app.shows("id:usage-total-tokens")).toBe(false);
+  await app.press("id:usage-range-select");
+  await app.press("label:usage-range-today");
+  await app.waitFor("id:usage-total-tokens >> text:120K");
+  await app.host.send("openbitfun.obpFrames", delayed);
+  expect(app.shows("id:usage-range-select >> text:Today")).toBe(true);
+  expect(app.shows("usage-trend")).toBe(true);
+  expect(app.shows("usage-activity-heatmap")).toBe(false);
 });
 
 test("usage reopens after offscreen results from a previous device are discarded", async () => {
@@ -595,7 +624,7 @@ test("usage reopens after offscreen results from a previous device are discarded
   await app.press("nav-settings-page-usage");
   await app.waitFor("id:usage-total-tokens >> text:120K");
   expect(app.enabled("id:usage-range-select")).toBe(true);
-  expect(app.shows("settings-activity-heatmap")).toBe(false);
+  expect(app.shows("usage-activity-heatmap")).toBe(false);
 });
 
 test("a device switch holds an MCP JSON draft and saves it on the device where it was edited", async () => {
@@ -748,7 +777,8 @@ test("Device › Activity keeps the pending job after a refused cancellation and
   await app.press("settings-scope-chip");
   await app.press("settings-scope-device-dev-b");
   await app.press("nav-settings-page-usage");
-  await app.press("id:usage-tab-activity");
+  await app.press("id:usage-range-select");
+  await app.press("label:usage-range-lastSixMonths");
   await app.waitUntil(() => host.fleetCalls.some(call => call.command === "get_token_usage_activity" && call.target === "dev-b"));
   await app.press("id:usage-tab-insights");
   await app.waitFor("insights-switch-device");
@@ -774,26 +804,33 @@ test("settings search opens the requested view on the single activity and usage 
   const { app } = await openSettings();
   await app.type("settings-search", "Activity calendar");
   await app.press("settings-search-hit-anchor-usage-activity");
-  await app.waitFor("settings-activity-heatmap");
-  expect(app.shows("id:usage-range-select")).toBe(false);
+  await app.waitFor("usage-activity-heatmap");
+  expect(app.shows("id:usage-range-select")).toBe(true);
+  expect(app.shows("id:usage-tab-activity")).toBe(false);
   await app.type("settings-search", "Insights");
   await app.press("settings-search-hit-anchor-usage-insights");
   await app.waitFor("activity-insights");
-  expect(app.shows("settings-activity-heatmap")).toBe(false);
+  expect(app.shows("usage-activity-heatmap")).toBe(false);
   await app.press("id:usage-tab-statistics");
   await app.waitFor("id:usage-range-select");
   expect(app.shows("activity-insights")).toBe(false);
 });
 
-test("Device › Activity puts the host's totals and calendar in the same view", async () => {
+test("the device calendar uses the selected period and keeps it when switching to Insights", async () => {
   const { app } = await openSettings();
   await app.press("nav-settings-page-usage");
-  await app.press("id:usage-tab-activity");
-  await app.waitFor("settings-activity-heatmap");
+  await app.press("id:usage-range-select");
+  await app.press("label:usage-range-lastSixMonths");
+  await app.waitFor("usage-activity-heatmap");
   await app.waitFor("settings-activity-summary >> text:4.0K");
   await app.waitFor("settings-activity-summary >> text:2");
   await app.waitFor("text:Active days");
-  await app.waitFor("text:Daily usage · last six months");
+  await app.waitFor("id:usage-range-select >> text:Last 6 months");
+  await app.press("id:usage-tab-insights");
+  await app.waitFor("activity-insights");
+  expect(app.shows("id:usage-range-select")).toBe(false);
+  await app.press("id:usage-tab-statistics");
+  await app.waitFor("usage-activity-heatmap");
 });
 
 test("Devices renders five rows per page and folds offline devices, including a fleet of 100", async () => {

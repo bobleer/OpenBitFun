@@ -801,10 +801,12 @@ test("Device › Activity asks for an update when the device is older than the a
   await app.waitFor("nav-library");
   await app.press("Settings");
   await app.press("nav-settings-page-usage");
+  await app.waitFor("id:usage-total-tokens");
   const beforeCalendar = recorded.length;
-  await app.press("id:usage-tab-activity");
+  await app.press("id:usage-range-select");
+  await app.press("label:usage-range-lastSixMonths");
   await app.waitFor("Update OpenBitFun on this device to see its activity.");
-  expect(app.shows("settings-activity-heatmap")).toBe(false);
+  expect(app.shows("usage-activity-heatmap")).toBe(false);
   expect(recorded.some(call => call.action === "get_token_usage_activity")).toBe(true);
   // No client copy of the host's activity runs against an older device.
   for (const command of ["get_token_usage_statistics", "get_personal_overview"]) {
