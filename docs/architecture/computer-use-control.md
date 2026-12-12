@@ -410,12 +410,13 @@ action shape, fails before any input with `INVALID_PARAMS` naming the unknown
 fields and the expected shape. Step decoding reports the failing step index and
 action.
 
-For an observed search field whose Return-to-search behavior is already known,
-a program can combine `app_type_text` with that field as `focus`, followed by
-`app_key_chord` with `["return"]`. Inspect the resulting search results before
-choosing one. Focus-and-type alone is already one input step. Model-facing schemas
-retain this concrete combination for both image and node targets; a batch changes
-neither native delivery capability nor authorization.
+On hosts with directed keyboard input, a known search field and its submit
+key can share a batch. Windows advertises `foreground-only-key-chords-v1`.
+Its model schema offers the observed submit button in place of an app chord.
+The executor rejects a batch containing `app_key_chord` before dispatching
+any step. An authorized foreground `key_chord` remains a separate action
+after exact-window activation and focus verification. Older hosts retain
+their existing batch behavior.
 
 The executor checks active owner/generation/target scope before each step and
 before final observation. Cancellation interrupts side-effect-free waits. Native
@@ -839,6 +840,24 @@ capture errors. No unlock, wake or automatic activation is a recovery action.
 
 ### Windows
 
+Explicit and bound HWNDs have priority over window ranking, including during
+shortcut discovery. A name shared by several processes requires an exact
+selector unless the bound process matches. An implicit first foreground
+observation preserves the foreground HWND, even for a utility window.
+
+Foreground movement, UIA geometry and WGC use signed physical screen pixels.
+Press and wheel input check the actual hit window and cursor again after a move.
+Foreground text sends Unicode packets in bounded groups and checks focus
+between groups. A partial submission is never retried. A failed result read
+after semantic activation cannot trigger a second click at cached coordinates.
+
+The `background-image-scroll-v1` capability adds window-directed wheel
+messages anchored to an observed image. Node anchors retain UIA Scroll.
+Posted mouse messages use the receiving window's DPI context. Popup input
+must still belong to the bound window, and cleanup stays on the original
+recipient. WGC rechecks popup membership, geometry and capture restrictions
+around each one-shot read and checks the main window before reusing frames.
+
 Observation, semantic actions, locate, hit-testing and shortcut discovery share
 a retained MTA UIA worker/cache. Validate
 root PID, HWND, generation, target revision, enabled state and geometry before supported Invoke,
@@ -887,7 +906,7 @@ recursive `ChildWindowFromPointEx` within the bound HWND, then retains that exac
 child's UIA element; it does not hit-test a covering application's global point.
 Without explicit focus, `GetGUIThreadInfo` reads the bound window thread's focused
 native control. PID, UIA process, root HWND, enabled state and read-only state
-must match before input. Unsupported OCR/grid or non-edit targets return
+must match before input. Unsupported OCR/visual-grid or non-edit targets return
 `BACKGROUND_TEXT_UNAVAILABLE`; timeout after submission is an unknown outcome,
 not a retry. No clipboard, foreground switch or arbitrary whole-value replacement
 substitutes for insertion. The point/focus routes and their native fixture have
@@ -1258,9 +1277,10 @@ generation/binding continuity and foreground preservation.
 
 The Windows production native modules pass cross-compilation with
 `test-windows-computer-use-native.mjs --check --target x86_64-pc-windows-msvc`.
-A full Desktop cross-build on macOS is blocked by the unavailable Windows C SDK
-headers required by `ring`; module type-checking does not cover that build or
-native execution. Linux production modules were compiled and executed in an
+With the MSVC SDK available, `cargo xwin test --locked --target x86_64-pc-windows-msvc -p openbitfun-computer-use --lib --no-run` also links the shared provider test
+executable on macOS. This covers compilation of the owned popup, wheel and
+mid-drag Stop fixture. It leaves native execution and the full Desktop build
+unverified. Linux production modules were compiled and executed in an
 ARM64 Debian container with real D-Bus, AT-SPI, GTK and Xvfb: 65 focused tests
 passed, with two opt-in native tests ignored; the separate GTK fixture then
 passed button activation and UTF-8 EditableText insertion while preserving
@@ -1281,7 +1301,7 @@ background-input run.
 
 | Area | Recorded evidence | Remaining scope |
 |---|---|---|
-| CLI shared native provider | macOS real CLI process observed a disposable native window, returned AX and image content, and stopped control; shared native directed-input and Desktop full Tool fixtures passed. Linux CLI compiled; shared-provider tests, GTK/AT-SPI under D-Bus/Xvfb, generated GStreamer frames, real Tesseract OCR and missing-runtime-library errors passed. Windows shared Rust library and tests type-checked | Windows native runtime/C linkage; Linux Wayland portal chooser, PipeWire seat input; all four remote scenarios remain without end-to-end GUI evidence |
+| CLI shared native provider | macOS real CLI process observed a disposable native window, returned AX and image content, and stopped control; shared native directed-input and Desktop full Tool fixtures passed. Linux CLI compiled; shared-provider tests, GTK/AT-SPI under D-Bus/Xvfb, generated GStreamer frames, real Tesseract OCR and missing-runtime-library errors passed. Windows shared provider test executable linked for x64 MSVC | Windows native execution; Linux Wayland portal chooser, PipeWire seat input; all four remote scenarios remain without end-to-end GUI evidence |
 | macOS strict production Tool pipeline | User-selected share and separate grant; five-action non-AX canvas/text/menu/scroll/emoji program with one final observation; exactly one content click and one outside-frame focus pair; native preview input and revocation; observer foreground/key/stacking and human cursor unchanged; no observer input; Stop deactivated target | Wider applications, cross-Space behavior and visual system Sharing UI acceptance |
 | macOS capture/feedback | Dedicated native fixtures exercised obscured target pixels, binding retention, movement/resize, hidden/minimized errors, closure and pointer lifetime; earlier locked-session rejection evidence was not rerun | System Stop Sharing interaction and broader platform/application matrix |
 | Linux text semantics and scope | 65 production-module tests plus a real GTK/AT-SPI activation and UTF-8 insertion fixture under D-Bus/Xvfb; portable admission, permission, grant and geometry checks | Full Linux Desktop build, GNOME Wayland portal consent, real PipeWire/seat input and sharing UI; arbitrary background coordinates remain explicitly unsupported |

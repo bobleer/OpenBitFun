@@ -30,6 +30,10 @@ impl InputReadiness {
 pub(super) struct ComputerUseSessionMutableState {
     pub(super) observations: crate::computer_use::observation_cache::ObservationCache<PointerMap>,
     pub(super) input_readiness: InputReadiness,
+    /// A foreground move and press are separate calls. Reject an intervening
+    /// change of physical cursor position or window geometry, even within one HWND.
+    #[cfg(target_os = "windows")]
+    pub(super) moved_to: Option<super::windows_input::Destination>,
     /// After click / key / type / scroll / drag: recommend a **`screenshot`** to confirm UI state (Cowork verify).
     /// Cleared on the next successful `screenshot_display`.
     pub(super) pending_verify_screenshot: bool,
@@ -85,6 +89,10 @@ impl ComputerUseSessionMutableState {
         self.pending_verify_screenshot = false;
         self.last_mutation_kind = None;
         self.optimizer.clear_history();
+        #[cfg(target_os = "windows")]
+        {
+            self.moved_to = None;
+        }
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             self.interactive_view_cache.clear();
@@ -96,6 +104,8 @@ impl ComputerUseSessionMutableState {
         Self {
             observations: Default::default(),
             input_readiness: InputReadiness::NeedsObservation,
+            #[cfg(target_os = "windows")]
+            moved_to: None,
             pending_verify_screenshot: false,
             optimizer: ComputerUseOptimizer::new(),
             last_mutation_kind: None,
@@ -110,6 +120,10 @@ impl ComputerUseSessionMutableState {
     /// Called after a successful screenshot capture.
     pub(super) fn transition_after_screenshot(&mut self, id: String, map: PointerMap) {
         self.observations.record_image(id, map);
+        #[cfg(target_os = "windows")]
+        {
+            self.moved_to = None;
+        }
         self.input_readiness = InputReadiness::Ready;
         self.pending_verify_screenshot = false;
         self.last_mutation_kind = Some(ComputerUseLastMutationKind::Screenshot);

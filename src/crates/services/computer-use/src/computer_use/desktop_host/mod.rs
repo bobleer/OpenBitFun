@@ -10,6 +10,8 @@ mod observation;
 pub mod shared_preview;
 pub(crate) mod sharing;
 mod state;
+#[cfg(any(target_os = "windows", test))]
+mod windows_input;
 #[cfg(target_os = "windows")]
 mod windows_launch;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -672,12 +674,12 @@ Inspect its process and current application state before choosing another operat
     fn session_snapshot_windows() -> ComputerUseSessionSnapshot {
         use windows::Win32::Foundation::POINT;
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetCursorPos, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+            GetForegroundWindow, GetPhysicalCursorPos, GetWindowTextW, GetWindowThreadProcessId,
         };
 
         unsafe {
             let mut pt = POINT::default();
-            let pointer = if GetCursorPos(&mut pt).is_ok() {
+            let pointer = if GetPhysicalCursorPos(&mut pt).is_ok() {
                 Some(ComputerUsePointerGlobal {
                     x: pt.x as f64,
                     y: pt.y as f64,
@@ -756,10 +758,10 @@ Inspect its process and current application state before choosing another operat
         #[cfg(target_os = "windows")]
         {
             use windows::Win32::Foundation::POINT;
-            use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+            use windows::Win32::UI::WindowsAndMessaging::GetPhysicalCursorPos;
             unsafe {
                 let mut pt = POINT::default();
-                if GetCursorPos(&mut pt).is_ok() {
+                if GetPhysicalCursorPos(&mut pt).is_ok() {
                     (pt.x as f64, pt.y as f64)
                 } else {
                     (0.0, 0.0)
@@ -833,22 +835,14 @@ impl NativeComputerUseHost {
         }
         #[cfg(target_os = "windows")]
         {
-            let pid = resolve_pid(self, &app).await? as u32;
-            let hwnd_isize =
-                crate::computer_use::windows_list_apps::find_default_window_for_pid(pid)
-                    .map(|h| h.0 as isize)
-                    .ok_or_else(|| {
-                        OpenBitFunError::tool(format!(
-                            "APP_NOT_FOUND: no visible top-level window for pid={} (app={:?})",
-                            pid, app
-                        ))
-                    })?;
-
+            let (pid, hwnd_isize) = self.windows_target(&app).await?;
             let (shortcuts, menu_items_without_shortcut) =
                 crate::computer_use::control_session::spawn_blocking(move || {
                     let hwnd =
                         windows::Win32::Foundation::HWND(hwnd_isize as *mut std::ffi::c_void);
-                    crate::computer_use::windows_ax_shortcuts::get_app_menu_shortcuts(hwnd)
+                    crate::computer_use::windows_ax_shortcuts::get_app_menu_shortcuts(
+                        hwnd, pid as u32,
+                    )
                 })
                 .await
                 .map_err(|e| OpenBitFunError::tool(e.to_string()))??;
@@ -858,7 +852,7 @@ impl NativeComputerUseHost {
                 .map(|d| d.as_millis() as u64)
                 .unwrap_or(0);
             Ok(AppShortcutsSnapshot {
-                app: app_info_for_pid(self, pid as i32).await,
+                app: app_info_for_pid(self, pid).await,
                 shortcuts,
                 menu_items_without_shortcut,
                 captured_at_ms,
@@ -1693,6 +1687,8 @@ impl ComputerUseHost for NativeComputerUseHost {
 
     async fn list_displays(&self) -> OpenBitFunResult<Vec<ComputerUseDisplayInfo>> {
         let preferred = self.state.lock().ok().and_then(|s| s.preferred_display_id);
+        #[cfg(target_os = "windows")]
+        let _dpi = crate::computer_use::windows_dpi::physical_pixels()?;
         let (mx, my) = Self::current_mouse_position();
         Ok(Self::enumerate_displays(preferred, mx, my))
     }
@@ -1986,25 +1982,89 @@ async fn resolve_pid(host: &NativeComputerUseHost, app: &AppSelector) -> OpenBit
         }
         let apps = host.list_apps(true).await?;
         if let Some(name) = app.name.as_deref() {
-            let needle = name.to_lowercase();
-            if let Some(p) = apps
-                .iter()
-                .find(|a| a.name.to_lowercase() == needle)
-                .and_then(|a| a.pid)
-            {
-                return Ok(p);
-            }
-            let mut candidates: Vec<&AppInfo> = apps
-                .iter()
-                .filter(|a| a.name.to_lowercase().contains(&needle))
-                .collect();
-            candidates.sort_by_key(|a| a.name.len());
-            if let Some(p) = candidates.first().and_then(|a| a.pid) {
-                return Ok(p);
-            }
+            return resolve_windows_name(name, &apps, control_target_pid());
         }
         Err(OpenBitFunError::tool(format!("APP_NOT_FOUND: {:?}", app)))
     }
+}
+
+/// Window inventories can contain several processes with the same executable.
+/// An exact name outranks a substring. Preserve a matching binding, but never
+/// guess from process order when multiple candidates remain.
+#[cfg(any(target_os = "windows", test))]
+fn resolve_windows_name(name: &str, apps: &[AppInfo], bound: Option<i32>) -> OpenBitFunResult<i32> {
+    let normalize = |name: &str| {
+        let lower = name.trim().to_lowercase();
+        lower.strip_suffix(".exe").unwrap_or(&lower).to_owned()
+    };
+    let needle = normalize(name);
+    if needle.is_empty() {
+        return Err(OpenBitFunError::tool(
+            "[INVALID_PARAMS] An application name must not be empty",
+        ));
+    }
+    let mut exact = Vec::new();
+    let mut partial = Vec::new();
+    for app in apps {
+        let Some(pid) = app.pid.filter(|pid| *pid > 0) else {
+            continue;
+        };
+        let candidate = normalize(&app.name);
+        if candidate == needle {
+            exact.push(pid);
+        } else if candidate.contains(&needle) {
+            partial.push(pid);
+        }
+    }
+    let mut candidates = if exact.is_empty() { partial } else { exact };
+    candidates.sort_unstable();
+    candidates.dedup();
+    if let Some(pid) = bound.filter(|pid| candidates.contains(pid)) {
+        return Ok(pid);
+    }
+    match candidates.as_slice() {
+        [] => Err(OpenBitFunError::tool(format!("APP_NOT_FOUND: {name:?}"))),
+        [pid] => Ok(*pid),
+        _ => Err(OpenBitFunError::tool(format!(
+            "[APP_AMBIGUOUS] Multiple processes match {name:?} (pids: {:?}). Use list_windows with query and select the intended pid and window_id.",
+            &candidates[..candidates.len().min(12)]
+        ))),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn windows_name_selection_is_deterministic_and_keeps_the_bound_process() {
+    let app = |name: &str, pid| AppInfo {
+        name: name.into(),
+        pid: Some(pid),
+        running: true,
+        bundle_id: None,
+        last_used_ms: None,
+        launch_count: 0,
+    };
+    let apps = [
+        app("Editor helper", 50),
+        app("Editor", 29),
+        app("editor", 18),
+    ];
+    assert_eq!(
+        resolve_windows_name("Editor.exe", &apps[..2], Some(50)).unwrap(),
+        29
+    );
+    assert_eq!(
+        resolve_windows_name(" EDITOR ", &apps, Some(18)).unwrap(),
+        18
+    );
+    assert_eq!(resolve_windows_name("help", &apps, None).unwrap(), 50);
+    for query in ["editor", "ed"] {
+        let error = resolve_windows_name(query, &apps, None)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("APP_AMBIGUOUS") && error.contains("18, 29"));
+    }
+    assert!(resolve_windows_name("", &apps, Some(29)).is_err());
+    assert!(resolve_windows_name("missing", &apps, Some(29)).is_err());
 }
 
 /// Resolve an `AppSelector` to a concrete `pid` on macOS. Resolution

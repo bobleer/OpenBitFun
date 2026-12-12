@@ -191,6 +191,8 @@ fn projected(r: &Resource) -> ControlSnapshot {
             "app-zoom-v1",
             "background-uia-semantic-input",
             "background-window-messages",
+            "background-image-scroll-v1",
+            "foreground-only-key-chords-v1",
             "foreground-seat-input",
         ]
         .map(str::to_owned),

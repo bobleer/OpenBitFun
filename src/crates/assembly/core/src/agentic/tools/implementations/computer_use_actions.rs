@@ -50,7 +50,7 @@ fn clipboard_output_limit(params: &Value) -> OpenBitFunResult<usize> {
     }
 }
 
-const APP_BATCH_SHAPE: &str = r#"{"action":"app_batch","app":{"pid":123},"steps":[{"action":"app_type_text","text":"query"},{"action":"app_key_chord","keys":["return"]}]}"#;
+const APP_BATCH_SHAPE: &str = r#"{"action":"app_batch","app":{"pid":123},"steps":[{"action":"app_type_text","text":"query"},{"action":"app_click","target":{"kind":"node_idx","idx":7}}]}"#;
 
 /// Top-level keys the dispatcher still reads as compatibility aliases even
 /// though the published schema no longer lists them.
@@ -1240,6 +1240,22 @@ impl ComputerUseActions {
                 for step in &steps {
                     super::computer_use_program::validate_step(step)
                         .map_err(|e| coded_tool_error(ErrorCode::InvalidParams, e))?;
+                }
+                // A later unsupported chord must not leave earlier fields
+                // modified. This is an explicit host capability, never inferred
+                // from the controller OS or the absence of another capability.
+                let caps = host.control_snapshot().capabilities;
+                if caps
+                    .iter()
+                    .any(|cap| cap == "foreground-only-key-chords-v1")
+                {
+                    if let Some(index) = steps.iter().position(|step| matches!(
+                        step, crate::agentic::tools::computer_use_host::AppInputAction::KeyChord { .. }
+                    )) {
+                        return Err(OpenBitFunError::tool(format!(
+                            "[FOREGROUND_REQUIRED] steps[{index}] requests app_key_chord, which this host cannot direct to an app. No step was executed. Use an observed button or, if foreground control is allowed, activate the target and use global key_chord separately."
+                        )));
+                    }
                 }
                 let result = super::computer_use_program::execute(
                     host.as_ref(),

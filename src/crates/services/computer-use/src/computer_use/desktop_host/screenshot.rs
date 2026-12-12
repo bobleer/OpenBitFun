@@ -120,7 +120,7 @@ impl PointerMap {
             .map(Self::full_window)
             .map_err(OpenBitFunError::tool)
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(super) fn image_delta_to_global(&self, dx: i32, dy: i32) -> OpenBitFunResult<(f64, f64)> {
         Ok(self.geometry.image_delta_to_global(dx, dy))
     }
@@ -348,13 +348,13 @@ impl NativeComputerUseHost {
         Ok(shot)
     }
 
-    /// Capture the foreground window on Windows, build a [`ComputerScreenshot`]
+    /// Capture the bound window on Windows, build a [`ComputerScreenshot`]
     /// whose image pixels map 1:1 to the window's screen rectangle, and register
     /// the resulting [`PointerMap`] under both `pid` and the screenshot id so
     /// follow-up `ClickTarget::ImageXy` / `ImageGrid` calls resolve image pixels
     /// back to the right screen coordinates.
     ///
-    /// `hwnd_raw` is the foreground window handle the AX snapshot was taken from
+    /// `hwnd_raw` is the exact window handle the AX snapshot was taken from
     /// (so the screenshot and the tree describe the same window). The capture is
     /// the window's own WGC pixels, with authoritative physical frame bounds.
     #[cfg(target_os = "windows")]
@@ -987,7 +987,7 @@ mod window_projection_tests {
         assert!(state.observations.latest_image().is_none());
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
     fn relative_movement_after_capture_uses_geometry_without_ocr_navigation_gate() {
         let host = NativeComputerUseHost::new();

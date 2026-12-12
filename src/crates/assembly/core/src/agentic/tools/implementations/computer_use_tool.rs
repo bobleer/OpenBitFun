@@ -243,7 +243,7 @@ impl ComputerUseTool {
             "Desktop application control on {}. {} For OpenBitFun settings and product operations (including MCP configuration), use OpenBitFunControl discovery and its supported operations first; opening settings is not configuration success. For OpenBitFun MiniApps, prefer MiniAppBrowser when available (its bridge/DOM/input controls; missing semantic actions alone do not justify desktop fallback). Ordinary web pages use ControlHub when available. \
 This session receives text observations only. Use get_app_state or describe_screen and read AX/OCR facts. Do not call screenshot, use view_image to estimate click coordinates or guess unseen pixels. \
 Begin each new user GUI task with start_control once (background by default); keep that session through verification. Use list_apps for application identity and list_windows for window titles and exact {{pid,window_id}} selection. After a missing/wrong window, inspect list_windows across processes (query matches application names, bundle ids and titles) before concluding the task is unavailable; app input results list opened_windows that appeared in any process. Reuse the selector or omit app to follow the bound window. \
-Use app_batch by default for already-decided app_click/app_type_text/app_key_chord/app_scroll steps. Focus and exact Unicode text fit in one app_type_text step. Batch known search input and its submit key, or several observed fields. \
+Use app_batch by default for supported app_click, app_type_text and app_scroll steps. Focus and exact Unicode text fit in one app_type_text step. Batch known search input with an observed submit button or fill several observed fields. \
 One batch returns ordered receipts and one final observation. End it when new information is needed; reuse the result without a duplicate read or routine delay. \
 Use fresh observed node_idx/ocr_text targets and echo observation_id for node/index input when available. Read capability, OCR and truncation notes; report missing evidence instead of inventing it. \
 Verify the intended content, not digest changes. Never replay completed steps after partial failure; check delivery before retrying a submission. \
@@ -832,6 +832,41 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
         schema
     }
 
+    /// Preserve the legacy parser for older callers, but do not teach the
+    /// model to submit a batch that the executing host cannot deliver.
+    fn schema_for_host(&self, vision: bool, context: Option<&ToolUseContext>) -> Value {
+        let mut schema = self.model_input_schema(vision);
+        let capabilities = context
+            .and_then(|context| context.computer_use_host.as_ref())
+            .map(|host| host.control_snapshot().capabilities);
+        let supports = |name: &str| {
+            capabilities
+                .as_ref()
+                .map(|caps| caps.iter().any(|cap| cap == name))
+                .unwrap_or(cfg!(target_os = "windows"))
+        };
+        if supports("foreground-only-key-chords-v1") {
+            let props = schema["properties"].as_object_mut().unwrap();
+            props["action"]["enum"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|action| action != "app_key_chord");
+            props.remove("focus_idx");
+            props["keys"]["description"] = json!("Global key_chord only. Use foreground control and activate_app first. Example [\"control\", \"a\"]. Check enter_ready before submitting.");
+            props["steps"]["items"]["oneOf"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|step| step["properties"]["action"]["enum"][0] != "app_key_chord");
+            props["steps"]["description"] = json!("Ordered app inputs with one final observation. Use observed buttons for submission. Keyboard chords require a separate foreground action.");
+            props["steps"]["examples"][0][1] =
+                json!({"action":"app_click", "target":{"kind":"node_idx","idx":7}});
+        }
+        if vision && supports("background-image-scroll-v1") {
+            schema["properties"]["focus"]["description"] = json!("For typing, target an observed edit field. For scrolling, supply a scrollable node_idx or an observed image_xy with screenshot_id. Scrolling never clicks or focuses a control.");
+        }
+        schema
+    }
+
     /// JSON Schema without `screenshot` or screenshot-only fields.
     #[cfg(test)]
     fn input_schema_text_only() -> Value {
@@ -1244,7 +1279,7 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
     fn key_chord_os_hint() -> &'static str {
         match std::env::consts::OS {
             "macos" => "macOS app_key_chord uses command/option/control/shift. Global key_chord and paste require foreground mode; clipboard_get/clipboard_set do not change focus.",
-            "windows" => "Windows background typing supports validated native editable controls selected by observed node, image point or the bound window thread’s current focus; scrolling requires an observed scrollable node. App-scoped keyboard chords are unavailable; global key_chord requires foreground mode and uses meta, alt, control, shift.",
+            "windows" => "Windows background typing requires a native Edit or RichEdit field. Scroll at an observed scrollable node or, on background-image-scroll-v1 hosts, an observed image point. Use observed buttons for submission. Keyboard chords require foreground control, activate_app and a separate key_chord with control, alt, shift or win.",
             "linux" => "Linux background actions use AT-SPI semantic nodes; text insertion requires an observed EditableText node in focus. Arbitrary background coordinates and app_key_chord are unavailable. Portal keyboard input requires foreground mode and uses control, alt, shift, meta/super.",
             _ => "Match modifiers to the host OS. Use app-scoped capabilities where available; global seat input requires foreground mode; clipboard_get/clipboard_set do not change focus.",
         }
@@ -1695,7 +1730,7 @@ impl Tool for ComputerUseTool {
         Ok(format!(
             "Desktop application control on {}. {} For OpenBitFun settings and product operations (including MCP configuration), use OpenBitFunControl discovery and its supported operations first; opening settings is not configuration success. For OpenBitFun MiniApps, prefer MiniAppBrowser when available (its bridge/DOM/input controls; missing semantic actions alone do not justify desktop fallback). Ordinary web pages use ControlHub when available. \
 Observe a known app with get_app_state. Use list_apps for application identity and list_windows for exact window titles and {{pid,window_id}}. A helper with no window or a screenshot of the wrong window calls for window discovery (list_windows query matches application names, bundle ids and titles across processes), not a conclusion that the task is closed; app input results list opened_windows that appeared in any process. On app-zoom-v1 hosts, get_app_state zoom re-captures an unclear region of a screenshot at higher detail. Begin each new user GUI task with start_control once (background by default); keep that session through verification. Reuse the selector or omit app to keep the bound window. \
-Use app_batch by default for already-decided app_click/app_type_text/app_key_chord/app_scroll/app_drag steps. Focus and Unicode input fit in one app_type_text step. Batch known search input plus its submit key, or several observed form fields; end the batch when new information is needed. \
+Use app_batch by default for supported app_click, app_type_text, app_scroll and app_drag steps. Focus and Unicode input fit in one app_type_text step. Batch known search input with an observed submit button or fill several observed fields. End the batch when new information is needed. \
 One batch returns ordered receipts and one final observation. Use that result for the next decision, without a duplicate screenshot or routine delay; finish when the requested outcome is verified. \
 Set include_image=false when AX text is enough for the next decision; keep the default true for visual, canvas or image-coordinate work. Read tree_text, observation_id, screenshot_id, geometry and errors. Inspect the attached pixels directly. Never ask view_image to estimate click coordinates. Use observed image_xy with its exact screenshot_id; echo observation_id for node/index input when available. AX/OCR are optional precision aids for visible graphical controls. \
 A submitted event or changed digest does not prove completion. Verify intended content; never replay completed steps after partial failure, and check delivery before retrying a submission. \
@@ -1795,11 +1830,11 @@ Use ExecCommand for genuine shell work, never ad hoc GUI capture, clipboard or i
 
     async fn input_schema_for_model_with_context(&self, context: Option<&ToolUseContext>) -> Value {
         let vision = Self::offers_image_actions(context);
-        self.model_input_schema(vision)
+        self.schema_for_host(vision, context)
     }
 
     async fn input_schema_for_model(&self) -> Value {
-        self.model_input_schema(true)
+        self.schema_for_host(true, None)
     }
 
     fn is_readonly(&self) -> bool {
@@ -5916,6 +5951,80 @@ mod tests {
             )
         ));
     }
+    #[tokio::test]
+    async fn foreground_only_chords_are_excluded_and_rejected_before_any_batch_input() {
+        let host = Arc::new(ControlRecordingHost::default());
+        let context = control_context(host.clone());
+        let tool = ComputerUseTool::new();
+        tool.call_impl(
+            &json!({"action":"start_control","mode":"background"}),
+            &context,
+        )
+        .await
+        .unwrap();
+        assert!(action_enum(&tool.schema_for_host(true, Some(&context)))
+            .contains(&"app_key_chord".to_owned()));
+        host.state
+            .lock()
+            .unwrap()
+            .capabilities
+            .push("foreground-only-key-chords-v1".into());
+        let keys_only = tool.schema_for_host(true, Some(&context));
+        assert!(!keys_only["properties"]["focus"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("image_xy"));
+        host.state
+            .lock()
+            .unwrap()
+            .capabilities
+            .push("background-image-scroll-v1".into());
+        for vision in [true, false] {
+            let schema = tool.schema_for_host(vision, Some(&context));
+            assert_eq!(
+                schema["properties"]["focus"]["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains("image_xy"),
+                vision
+            );
+            assert!(!schema.to_string().contains("app_key_chord"));
+            assert!(action_enum(&schema).contains(&"key_chord".to_owned()));
+            let examples = schema["properties"]["steps"]["examples"]
+                .as_array()
+                .unwrap();
+            for steps in examples {
+                let typed: Vec<crate::agentic::tools::computer_use_host::AppInputAction> =
+                    serde_json::from_value(steps.clone()).unwrap();
+                for step in typed {
+                    super::super::computer_use_program::validate_step(&step).unwrap();
+                }
+            }
+        }
+        host.events.lock().unwrap().clear();
+        let error = tool
+            .call_impl(
+                &json!({"action":"app_batch","app":{"pid":421},"steps":[
+                    {"action":"app_type_text","text":"must not be submitted"},
+                    {"action":"app_key_chord","keys":["return"]}
+                ]}),
+                &context,
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("FOREGROUND_REQUIRED") && error.contains("steps[1]"),
+            "{error}"
+        );
+        assert!(!host
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| event.starts_with("input:")));
+    }
+
     #[tokio::test]
     async fn computer_use_model_combo_examples_run_all_inputs_and_one_final_observation() {
         for vision in [true, false] {
