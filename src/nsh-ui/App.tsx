@@ -1,4 +1,5 @@
 import {
+  batch,
   cleanup,
   Clipboard,
   computed,
@@ -9,7 +10,6 @@ import {
   lifecycle,
   mount,
   PanResponder,
-  platform,
   safeArea,
   Scroll,
   signal,
@@ -65,7 +65,7 @@ import { closeActiveWorkbenchTab, moveWorkbenchSelection, trackWorkbenchTabs, wo
 import { UiTheme } from "../../design-system/packages/nsh-ui/src/appearance";
 import { WorkbenchCanvas } from "../../design-system/packages/nsh-ui/src/workbench";
 import { ScrollArea } from "../../design-system/packages/nsh-ui/src/content";
-import { SideDrawer } from "../../design-system/packages/nsh-ui/src/mobile";
+import { MobileTabBar, SideDrawer } from "../../design-system/packages/nsh-ui/src/mobile";
 import { NavigationItem, NavigationLabel, NavigationPanel, PillTabs, SplitViewSurface, ToolbarGroup } from "../../design-system/packages/nsh-ui/src/navigation";
 import { initialUrlScene, installSystemBack } from "./src/navigationHistory";
 import { subscribeAgentEvents } from "./src/agentEvents";
@@ -203,6 +203,7 @@ import {
   textTracking,
   type AppearanceId,
   compactLayout,
+  usesPhoneLayout,
   layout,
   macToolbarBottomPadding,
   macWindowControlsInset,
@@ -452,12 +453,12 @@ const STUDIO_ONLY_SCENES: ReadonlyArray<SceneId> = ["agents", "skills", "routine
 const WORKBENCH_NAV_SCENES: ReadonlyArray<SceneId> = ["files", "git", "terminal", "browser"];
 
 /** The conversation inspector shares its tabs with the session toolbar. */
-const AUX_TABS: ReadonlyArray<{ id: AuxPaneTab; labelKey: MessageKey; icon: IconName; scene?: SceneId }> = [
-  { id: "git", labelKey: "tools.changes", icon: "git-branch", scene: "git" },
+const AUX_TABS: ReadonlyArray<{ id: AuxPaneTab; labelKey: MessageKey; shortLabelKey?: MessageKey; icon: IconName; scene?: SceneId }> = [
+  { id: "git", labelKey: "tools.changes", shortLabelKey: "tools.shortChanges", icon: "git-branch", scene: "git" },
   { id: "files", labelKey: "tools.files", icon: "folder", scene: "files" },
-  { id: "terminal", labelKey: "tools.terminal", icon: "terminal", scene: "terminal" },
-  { id: "browser", labelKey: "tools.browser", icon: "globe", scene: "browser" },
-  { id: "whiteboard", labelKey: "tools.whiteboard", icon: "shapes" },
+  { id: "terminal", labelKey: "tools.terminal", shortLabelKey: "tools.shortTerminal", icon: "terminal", scene: "terminal" },
+  { id: "browser", labelKey: "tools.browser", shortLabelKey: "tools.shortBrowser", icon: "globe", scene: "browser" },
+  { id: "whiteboard", labelKey: "tools.whiteboard", shortLabelKey: "tools.shortWhiteboard", icon: "shapes" },
   { id: "space", labelKey: "nav.spaces", icon: "layout-grid", scene: "spaces" },
 ];
 
@@ -2318,8 +2319,9 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
     <UiTheme.Provider value={componentAppearance()}>
       <PillTabs
         role="tablist"
-        size={compactShell() ? "md" : "sm"}
-        compactInactive={!compactShell() && useCompactTabPills()}
+        shape="row"
+        size="sm"
+        compactInactive={useCompactTabPills()}
         activeId={auxPaneTab()}
         activeAppearance={componentChromeAppearance()}
         onSelect={id => auxPaneTab.set(id as AuxPaneTab)}
@@ -2327,7 +2329,7 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
           ready: () => Boolean(auxTabFrames()[auxPaneTab()]),
           recordFrame: recordAuxTabFrame,
           view: <SelectionCapsule testID="aux-tab-selection-capsule" value={() => auxPaneTab()} frames={auxTabFrames} style={() => ({
-            borderRadius: radii.pill,
+            borderRadius: radii.md,
             borderCurve: "continuous",
             backgroundColor: palette().chromeBg,
           })} />,
@@ -2337,11 +2339,11 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
           id: tab.id,
           label: tr(tab.labelKey),
           accessibilityLabel: `aux-tab-${tab.id}`,
-          tooltip: compactShell() ? undefined : <TooltipBubble text={tr(tab.labelKey)} />,
+          tooltip: <TooltipBubble text={tr(tab.labelKey)} />,
           icon: (active, hovered) => (
             <Icon
               name={tab.icon}
-              size={compactShell() ? 14 : 12}
+              size={13}
               color={active ? palette().chromeText : hovered ? palette().textSecondary : palette().textMuted}
             />
           ),
@@ -2386,7 +2388,8 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         minWidth: 0,
         minHeight: 0,
         flexDirection: "column",
-        paddingBottom: compactShell() && (auxFillsScene() || !phoneTabScenes().includes(activeScene())) ? safeArea().bottom : 0,
+        paddingBottom: compactShell() && keyboardFrame().height === 0 && (auxFillsScene() || !phoneTabScenes().includes(activeScene()))
+          ? safeArea().bottom : 0,
         backgroundColor: palette().canvas,
       }}
     >
@@ -2395,14 +2398,14 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
         onLayout={event => headerWidth.set(event.bounds.size.width)}
         style={{
           height: compactShell() ? layout.phoneTopBarHeight : layout.topBarHeight,
-          paddingLeft: compactShell() ? space.md : controlsLead() ? space.sm : space.xs,
+          paddingLeft: compactShell() ? space.xs : controlsLead() ? space.sm : space.xs,
           paddingRight: compactShell() ? space.xs : (props.captionInset?.() ?? 0) + space.md,
           paddingBottom: !auxAsSheet() && (auxPaneSide() !== "bottom" || auxFillsScene())
             ? sceneToolbarBottomPadding()
             : 0,
           flexDirection: "row",
           alignItems: "stretch",
-          gap: compactShell() ? space.sm : space.xs,
+          gap: space.xs,
           flexShrink: 0,
           backgroundColor: palette().canvas,
           borderBottomWidth: 1,
@@ -2469,17 +2472,23 @@ function AuxPane(props: { captionInset?: () => number } = {}) {
             </View>
           }
         >
-          <ScrollArea
-            orientation="horizontal"
-            smoothWheel
-            edgeFade
-            edgeColor={palette().canvas}
-            scrollbarVisibility="hidden"
-            style={{ flex: 1, minWidth: 0 }}
-            contentStyle={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingRight: space.sm }}
-          >
-            {auxTabItems()}
-          </ScrollArea>
+          <UiTheme.Provider value={componentAppearance()}>
+            <MobileTabBar
+              label="aux-tool-tabs"
+              height={layout.phoneTopBarHeight - 1}
+              safeAreaBottom={0}
+              style={{ flex: 1, minWidth: 0, borderTopWidth: 0, backgroundColor: palette().canvas }}
+              tabs={AUX_TABS.map(tab => ({
+                id: tab.id,
+                testID: `aux-tab-${tab.id}`,
+                accessibilityLabel: tr(tab.labelKey),
+                label: tr(tab.shortLabelKey && headerWidth() < 480 * uiFontScale() ? tab.shortLabelKey : tab.labelKey),
+                selected: auxPaneTab() === tab.id,
+                onPress: () => auxPaneTab.set(tab.id),
+                renderIcon: color => <Icon name={tab.icon} size={18} color={color} />,
+              }))}
+            />
+          </UiTheme.Provider>
         </If>
         <If when={!controlsLead()}>{controls}</If>
       </View>
@@ -2814,10 +2823,10 @@ async function toggleMainWindowFullscreen(): Promise<void> {
 const shellWidth = signal(0);
 const shellHeight = signal(0);
 /** Phone-sized layouts: the sidebar becomes an overlay drawer and side panes fill the scene. */
-const compactShell = computed(() => shellWidth() > 0 && shellWidth() <= layout.phoneMaxWidth);
-const desktopWorkbench = computed(() => nativeWindow() && shellWidth() > layout.phoneMaxWidth);
+const compactShell = computed(() => usesPhoneLayout(shellWidth(), shellHeight()));
 /** Track workbench tabs on all desktop/tablet widths; show on native desktop or in WebUI once 2+ tabs exist. */
-const trackableWorkbench = computed(() => shellWidth() > layout.phoneMaxWidth);
+const trackableWorkbench = computed(() => shellWidth() > 0 && !compactShell());
+const desktopWorkbench = computed(() => nativeWindow() && trackableWorkbench());
 const showWorkbenchTabStrip = computed(() =>
   desktopWorkbench() || (!compactShell() && activeScene() !== "settings" && workbenchTabCount() >= 2),
 );
@@ -3140,9 +3149,7 @@ function phoneTitle(scene: SceneId): string {
  */
 function PhoneTopBar() {
   const isTab = () => phoneTabScenes().includes(activeScene());
-  const isHome = () => activeScene() === phoneHomeScene();
   const isLibrary = () => activeScene() === "library";
-  const isLarge = () => isTab() && isHome();
   const handleBack = () => {
     if (activeScene() === "settings" && popSettingsCompactSubpage()) return;
     if (canGoBack()) goBackScene();
@@ -3152,7 +3159,7 @@ function PhoneTopBar() {
     <PhoneNavigationBar
       accessibilityLabel="phone-top-bar"
       title={phoneTitle(activeScene())}
-      large={isLarge()}
+      root={isTab()}
       leading={
         <If
           when={isTab()}
@@ -3897,8 +3904,11 @@ function StudioApp() {
       onLayout={event => {
         const width = event.bounds.size.width;
         const height = event.bounds.size.height;
-        if (width > 0 && Math.abs(width - shellWidth()) > 1) shellWidth.set(width);
-        if (height > 0 && Math.abs(height - shellHeight()) > 1) shellHeight.set(height);
+        // During rotation a transient pair of two long edges would exit the phone stack.
+        batch(() => {
+          if (width > 0 && Math.abs(width - shellWidth()) > 1) shellWidth.set(width);
+          if (height > 0 && Math.abs(height - shellHeight()) > 1) shellHeight.set(height);
+        });
       }}
       style={{
         flex: 1,
@@ -3972,7 +3982,7 @@ function StudioApp() {
         floating={floatingCanvas()} joinsSidebar={joinedWindowsCanvas()}
         insetTop={canvasTopInset()} insetOutside={canvasEdgeInset()} insetLeading={canvasLeftInset()}
         paddingLeft={compactShell() ? safeArea().left : 0} paddingRight={compactShell() ? safeArea().right : 0}
-        paddingBottom={platform.os === "ios" && compactShell() && activeScene() === "sessions" ? keyboardFrame().height : 0}
+        paddingBottom={compactShell() ? keyboardFrame().height : 0}
         radius={layout.canvasRadius} fill={palette().canvas} border={palette().borderSubtle} shadow={palette().shadowSceneEdge}
       >
         <If
@@ -4094,7 +4104,7 @@ function StudioApp() {
             )}
           </If>
         </PhoneEdgeBackGesture>
-        <If when={compactShell() && phoneTabScenes().includes(activeScene()) && !(auxPaneOpen() && auxFillsScene())}>
+        <If when={compactShell() && keyboardFrame().height === 0 && phoneTabScenes().includes(activeScene()) && !(auxPaneOpen() && auxFillsScene())}>
           <PhoneTabs />
         </If>
       </WorkbenchCanvas>

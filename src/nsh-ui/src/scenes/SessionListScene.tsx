@@ -27,11 +27,9 @@ function SearchEntry(): JSX.Element {
       style={{
         height: layout.touchTarget,
         paddingHorizontal: space.md,
-        borderRadius: radii.pill,
+        borderRadius: radii.md,
         borderCurve: "continuous",
-        borderWidth: 1,
-        borderColor: palette().border,
-        backgroundColor: palette().panelRaised,
+        backgroundColor: palette().surfaceSubtle,
         flexDirection: "row",
         alignItems: "center",
         gap: space.sm,
@@ -39,8 +37,8 @@ function SearchEntry(): JSX.Element {
         ...pressTransition(MOTION_DURATION.fast),
       }}
     >
-      <Icon name="search" size={16} color={palette().chromeTextMuted} />
-      <Text style={{ ...textStyle("body", { color: palette().chromeTextMuted }), flex: 1, minWidth: 0, numberOfLines: 1 }}>
+      <Icon name="search" size={16} color={palette().textMuted} />
+      <Text style={{ ...textStyle("body", { color: palette().textMuted }), flex: 1, minWidth: 0, numberOfLines: 1 }}>
         {tr("nav.search")}
       </Text>
     </View>
@@ -56,7 +54,7 @@ export function SessionListScene(): JSX.Element {
       style={{ flex: 1, minHeight: 0, backgroundColor: palette().canvas }}
       contentStyle={{
         paddingHorizontal: layout.phoneGutter,
-        paddingTop: space.md,
+        paddingTop: space.sm,
         paddingBottom: space.x5l,
         gap: space.md,
       }}

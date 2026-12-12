@@ -193,6 +193,7 @@ export function DocumentTabs(props: {
   activeAppearance?: UiAppearance;
   trailingAction?: JSX.Element;
   tabWidth?: number;
+  shape?: "pill" | "row";
 }) {
   const size = () => sizeToken("control.tabGroup.itemHeightSm");
   const resolvedTabWidth = () => props.tabWidth ?? size() * 5;
@@ -200,7 +201,7 @@ export function DocumentTabs(props: {
   const actionSize = () => sizeToken("control.tabGroup.itemActionSize");
   const actionInset = () => sizeToken("control.tabGroup.itemActionInset");
   const contentInset = () => Math.max(inset(), actionSize() + actionInset());
-  const pillRadius = () => sizeToken("radius.pill");
+  const tabRadius = () => sizeToken(props.shape === "row" ? "radius.md" : "radius.pill");
   const activeAppearance = () => props.activeAppearance ?? useAppearance();
   const hoveredId = signal<string | null>(null);
   const highlighted = (id: string) => props.activeId === id || hoveredId() === id;
@@ -243,7 +244,7 @@ export function DocumentTabs(props: {
           style={{
             position: "relative", flexDirection: "row", alignItems: "center",
             width: resolvedTabWidth(), height: size(),
-            borderRadius: pillRadius(), borderCurve: "continuous",
+            borderRadius: tabRadius(), borderCurve: "continuous",
             backgroundColor: active() && !capsuleReady() ? token("color.surface.chrome", activeAppearance()) : "transparent",
             flexShrink: 0,
           }}
@@ -251,7 +252,7 @@ export function DocumentTabs(props: {
           <Tab selected={active()} testID={id} accessibilityLabel={item().label}
             tooltip={item().label} onPress={() => props.onSelect(id)} focusVisibleStyle={focusPaint()}
             style={{ position: "relative", flex: 1, minWidth: 0, height: "100%", flexDirection: "row",
-              borderRadius: pillRadius(), cursor: "pointer" }}>
+              borderRadius: tabRadius(), cursor: "pointer" }}>
             <View
               onLongPress={props.onContextMenu ? event => props.onContextMenu?.(id, event?.pagePosition ?? { x: 0, y: 0 }) : undefined}
               style={{ flex: 1, minWidth: 0, height: "100%",
@@ -320,15 +321,18 @@ export function PillTabs(props: {
   onSelect: (id: string) => void;
   onClose?: (id: string) => void;
   size?: "sm" | "md";
+  /** Match the height, typography and corners of an adjacent document strip. */
+  shape?: "pill" | "row";
   compactInactive?: boolean;
   role?: "tablist";
   selectionIndicator?: TabSelectionIndicator;
   activeAppearance?: UiAppearance;
   style?: StyleProp<ViewStyle>;
 }) {
-  const pillHeight = () => props.size === "md" ? 34 : 26;
-  const pillRadius = () => sizeToken("radius.pill");
-  const labelSize = () => sizeToken(props.size === "md" ? "type.label.md.fontSize" : "type.label.sm.fontSize");
+  const row = () => props.shape === "row";
+  const tabHeight = () => row() ? sizeToken("control.tabGroup.itemHeightSm") : props.size === "md" ? 34 : 26;
+  const tabRadius = () => sizeToken(row() ? "radius.md" : "radius.pill");
+  const labelSize = () => sizeToken(row() || props.size === "md" ? "type.label.md.fontSize" : "type.label.sm.fontSize");
   const activeAppearance = () => props.activeAppearance ?? useAppearance();
   return <View role={props.role ?? "tablist"} accessibilityLabel={props.label} style={[{
     position: "relative", flexDirection: "row", alignItems: "center",
@@ -355,10 +359,10 @@ export function PillTabs(props: {
         }) : undefined}
         style={{
           position: "relative", flexDirection: "row", alignItems: "center", justifyContent: "center",
-          gap: space(1), height: pillHeight(), minWidth: showLabel() ? undefined : pillHeight(),
+          gap: space(1), height: tabHeight(), minWidth: showLabel() ? undefined : tabHeight(),
           flexShrink: 0,
           paddingHorizontal: showLabel() ? space(2) : space(1),
-          borderRadius: pillRadius(), borderCurve: "continuous",
+          borderRadius: tabRadius(), borderCurve: "continuous",
           backgroundColor: active()
             ? capsuleReady()
               ? "transparent"

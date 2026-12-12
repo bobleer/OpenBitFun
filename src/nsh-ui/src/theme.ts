@@ -1335,7 +1335,6 @@ export const layout = {
   /** The inspector becomes a sheet when dual split / BTW panes would drop below this combined width. */
   splitCanvasMinWidth: 680,
   phoneTopBarHeight: 56,
-  phoneLargeTitleBarHeight: 96,
   /** Fallback clearance for the compact chat window's macOS traffic lights. */
   trafficLightInset: 76,
   /** UIKit's compact tab bar content height before the home-indicator inset. */
@@ -1490,6 +1489,27 @@ export const uiFontBasePx = signal(BASE_FONT_SIZE);
  * tooltips are off (a tap must not leave one behind).
  */
 export const compactLayout = signal(false);
+
+/** Keep the phone's navigation stack when its long edge becomes the width.
+ * A short desktop window or a landscape tablet still uses its workbench. */
+export function usesPhoneLayout(width: number, height: number): boolean {
+  return width > 0 && (width <= layout.phoneMaxWidth ||
+    (platform.idiom === "phone" && height > 0 && height < 600));
+}
+
+/** Search, address and filter fields sit directly on a scene. Keep the
+ * normal invalid, focus and hover tokens, with a quieter resting surface. */
+export const componentFilterAppearance = computed(() => {
+  const appearance = componentAppearance();
+  const colors = palette();
+  return { ...appearance, tokens: { ...appearance.tokens,
+    "control.height.sm": compactLayout() ? layout.touchTarget : appearance.tokens["control.height.sm"],
+    "color.field.background": colors.surfaceSubtle,
+    "color.field.backgroundHover": colors.surfaceSubtle,
+    "color.field.border": "transparent",
+    "color.field.borderHover": colors.border,
+  } };
+});
 
 /** Extra press area around a control `height` tall so a finger gets 44 pt. */
 export function touchSlop(height: number, desktopSlop?: number): number | undefined {

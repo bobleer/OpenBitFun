@@ -258,7 +258,6 @@ export function SearchInput(props: SearchInputProps) {
   const bare = () => embedded() || panel();
   const size = () => props.size ?? "sm";
   const placeholderColor = () => token("color.field.placeholder");
-  const clearSize = sizeToken("control.iconButton.xsSize");
   const clear = () => props.onClear ? props.onClear() : props.onChange("");
   const fieldHeight = () => {
     const base = sizeToken("control.height." + size());
@@ -268,6 +267,7 @@ export function SearchInput(props: SearchInputProps) {
     const base = textSize(sizeToken("type.label.md.fontSize"));
     return props.compact ? Math.max(16, base) : base;
   };
+  const clearSize = () => props.compact ? fieldHeight() : sizeToken("control.iconButton.xsSize");
   const row = (isPanel: boolean) => (
     <FieldSurface appearance={bare() ? "embedded" : "field"} shape={(props.pill ?? true) ? "pill" : "field"}
       disabled={props.disabled} invalid={props.invalid}
@@ -279,7 +279,7 @@ export function SearchInput(props: SearchInputProps) {
           gap: space(1),
           paddingLeft: embedded() ? 0 : space(3),
           paddingRight: embedded() ? 0 : props.value.length > 0 || props.trailingAction
-            ? Math.max(0, (fieldHeight() - clearSize) / 2)
+            ? Math.max(0, (fieldHeight() - clearSize()) / 2)
             : space(3),
           paddingVertical: 0,
         },
@@ -358,7 +358,8 @@ export function SearchInput(props: SearchInputProps) {
       {props.trailingAction}
       <If when={props.value.length > 0}>
         <If when={props.clearVariant === "text"} else={
-          <IconButton name="close" size="xs" boxSize={clearSize} disabled={props.disabled || props.readonly}
+          <IconButton name="close" size="xs" boxSize={clearSize()} iconSize={props.compact ? 14 : undefined}
+            disabled={props.disabled || props.readonly}
             testID={props.clearTestID} label={props.clearLabel} tooltip={props.clearLabel} onPress={clear} />
         }>
           <Button variant="ghost" size="xs" label={props.clearLabel} testID={props.clearTestID}

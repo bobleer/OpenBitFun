@@ -36,6 +36,7 @@ import {
   compactLayout,
   componentAppearance,
   componentChromeAppearance,
+  componentFilterAppearance,
   controlHeight,
   designControlColors,
   elevationShadow,
@@ -238,7 +239,8 @@ export function ConfigSectionHeader(props: { title: string; description?: string
 
 export function ConfigSection(props: ConfigSectionProps) {
   return <UiTheme.Provider value={controlAppearance()}>
-    <FormSection {...props} description={props.subtitle} compact={ConfigFormCompactContext()()} selectable={SettingsTextSelectionContext()} />
+    <FormSection {...props} description={props.subtitle} compact={ConfigFormCompactContext()()} selectable={SettingsTextSelectionContext()}
+      bodyStyle={[props.inline ? undefined : { backgroundColor: palette().surfaceSubtle }, props.bodyStyle]} />
   </UiTheme.Provider>;
 }
 
@@ -497,7 +499,8 @@ export type UnderlineTabsProps<T extends string> = Omit<LibraryUnderlineTabsProp
 
 export function UnderlineTabs<T extends string>(props: UnderlineTabsProps<T>) {
   return <UiTheme.Provider value={controlAppearance()}>
-    <LibraryUnderlineTabs<T> {...props} colors={palette()} hitSlop={touchSlop(controlHeight.sm)}
+    <LibraryUnderlineTabs<T> {...props} colors={palette()}
+      hitSlop={compactLayout() && props.scrollable && props.size === "sm" ? undefined : touchSlop(controlHeight.sm)}
       compact={compactLayout()} instantMotion={isHeadlessMotionSync()}
       focusVisibleStyle={focusRingStyle()} lineHeight={textLineHeight} />
   </UiTheme.Provider>;
@@ -678,9 +681,9 @@ export function EmptyStateCard(props: EmptyStateCardProps) {
   return <UiTheme.Provider value={controlAppearance("canvas")}>
     <Empty presentation="scene" accessibilityLabel={props.accessibilityLabel} title={props.title}
       description={props.subtitle} style={props.style}
-      titleStyle={{ fontSize: textSize(16), letterSpacing: textTracking(16), lineHeight: textLineHeight(16, 22 / 16) }}
-      descriptionStyle={{ fontSize: textSize(13), lineHeight: textLineHeight(13, 20 / 13) }}
-      icon={props.icon ? <Icon name={props.icon} size={28} color={palette().textMuted} /> : undefined}
+      titleStyle={{ ...textStyle("body"), fontWeight: "500", color: palette().text }}
+      descriptionStyle={textStyle("caption", { color: palette().textSecondary })}
+      icon={props.icon ? <Icon name={props.icon} size={space.xxl} color={palette().textMuted} /> : undefined}
       actions={<>
         <If when={props.actionLabel && props.onAction ? props.actionLabel : ""}>
           {label => <View style={{ marginTop: space.lg }}><Button label={label()} variant="secondary" size="sm"
@@ -721,12 +724,12 @@ export function InlineDeleteConfirm(props: InlineDeleteConfirmProps) {
 
 export type InputSize = SharedInputSize;
 export type TextFieldProps = Omit<SharedTextFieldProps, "compact" | "inputFont" | "clearLabel"> & {
-  surface?: ControlSurface;
+  surface?: ControlSurface | "filter";
   clearLabel?: string;
 };
 
 export function TextField(props: TextFieldProps) {
-  return <UiTheme.Provider value={controlAppearance(props.surface)}>
+  return <UiTheme.Provider value={props.surface === "filter" ? componentFilterAppearance() : controlAppearance(props.surface)}>
     <SharedTextField {...props} compact={compactLayout()} inputFont={inputFontSans()}
       clearLabel={props.clearLabel ?? tr("common.clear")} />
   </UiTheme.Provider>;
@@ -736,12 +739,12 @@ export type InputBoxProps = TextFieldProps;
 export { TextField as InputBox };
 
 export type SearchFieldProps = Omit<SharedSearchInputProps, "compact" | "inputFont" | "searchLabel" | "searchPlaceholder" | "clearLabel"> & {
-  surface?: ControlSurface;
+  surface?: ControlSurface | "filter";
   clearLabel?: string;
 };
 
 export function SearchField(props: SearchFieldProps) {
-  return <UiTheme.Provider value={controlAppearance(props.surface)}>
+  return <UiTheme.Provider value={props.surface === "filter" ? componentFilterAppearance() : controlAppearance(props.surface)}>
     <SharedSearchInput {...props} compact={compactLayout()} inputFont={inputFontSans()}
       searchLabel={tr("common.search")} searchPlaceholder={tr("common.search") + "…"}
       clearLabel={props.clearLabel ?? tr("common.clearSearch")} />

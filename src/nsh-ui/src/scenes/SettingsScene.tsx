@@ -1777,14 +1777,12 @@ function RowValue(props: { text: string }) {
   );
 }
 
-/** The inset grouped list surface: radius 12, panelRaised, one hairline, no shadow. */
+/** Phone settings use the same quiet groups as the resource pages. */
 function insetGroupStyle(padding = 0) {
   return {
     borderRadius: radii.lg,
     borderCurve: "continuous" as const,
-    borderWidth: 1,
-    borderColor: palette().borderSubtle,
-    backgroundColor: palette().panelRaised,
+    backgroundColor: palette().surfaceSubtle,
     padding,
     overflow: "hidden" as const,
     minWidth: 0,
@@ -9884,6 +9882,8 @@ function SettingsNavigationPanel(props: { compact?: boolean; docked?: boolean })
     <View style={{ flex: 1, minHeight: 0, minWidth: 0, gap: props.docked ? space.sm : metrics.gap, paddingTop: props.docked ? space.xs : inset() }}>
       <View style={{ flexShrink: 0, paddingHorizontal: inset() }}>
         <SearchField value={settingsSearchQuery()} onChange={edit} onSubmit={submit} onClear={clear}
+          surface={props.compact ? "filter" : undefined}
+          pill={props.compact ? false : undefined}
           inputRef={node => { input = node; }}
           onFocus={() => focused.set(true)}
           onBlur={() => {

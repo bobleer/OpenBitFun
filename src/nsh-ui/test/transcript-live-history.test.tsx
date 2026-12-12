@@ -17,6 +17,12 @@ import { createBackend, openSession } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
 
+// Two folded turns fit before sending. With actions beside short prompts,
+// the live reply needs enough paragraphs for both panes to scroll at 900 pt.
+function liveReply(prefix: string) {
+  return Array.from({ length: 9 }, (_, i) => prefix + (i + 1)).join("\n\n");
+}
+
 function makeFoldedCodingTurn(turnIndex: number, toolCount: number, settled = true) {
   const toolItems = Array.from({ length: toolCount }, (_, i) => ({
     kind: "tool" as const,
@@ -150,7 +156,7 @@ test("scrolling up during an active streaming turn loads earlier history immedia
       sessionId: "session-live-scroll",
       turnId: activeTurnId,
       roundId: "r-live-1",
-      text: "Streaming line 1\n\nStreaming line 2\n\nStreaming line 3\n\nStreaming line 4\n\nStreaming line 5\n\nStreaming line 6",
+      text: liveReply("Streaming line "),
     },
   });
   await app.waitFor("Streaming line 6");
@@ -369,7 +375,7 @@ test("secondary split pane loads earlier history while streaming without waiting
       sessionId: "session-secondary",
       turnId: secTurnId,
       roundId: "r-sec-1",
-      text: "Secondary streaming reply line 1\n\nline 2\n\nline 3\n\nline 4\n\nline 5",
+      text: liveReply("Secondary streaming reply line "),
     },
   });
   await app.waitFor("Secondary streaming reply line 1");

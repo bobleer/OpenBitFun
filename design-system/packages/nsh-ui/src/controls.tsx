@@ -441,6 +441,7 @@ export function TabGroup<T extends string>(props: {
   const compact = () => props.variant === "compact";
   const surface = () => props.variant === "surface";
   const quiet = () => props.variant === "quiet";
+  const touch = () => quiet() && Boolean(props.minimumItemHeight);
   const underline = () => props.variant === "underline";
   const small = () => props.size === "sm";
   const bare = () => pill() || surface() || quiet() || underline();
@@ -448,7 +449,7 @@ export function TabGroup<T extends string>(props: {
   const metric = (key: string) => sizeToken(`control.tabGroup.${key}`);
   const itemMetric = (key: string) => metric(`${key}${small() ? "Sm" : ""}`);
   const labelSize = () => {
-    const base = underline() ? sizeToken("type.label.sm.fontSize") : plain() ? sizeToken("type.label.md.fontSize")
+    const base = underline() || (touch() && small()) ? sizeToken("type.label.sm.fontSize") : plain() ? sizeToken("type.label.md.fontSize")
       : compact() ? 11 : pill() || small() ? 12 : 13;
     return useAppearance().scaleText?.(base) ?? base;
   };
@@ -479,12 +480,12 @@ export function TabGroup<T extends string>(props: {
                 width: event.bounds.size.width, height: event.bounds.size.height,
               }) : undefined}
               focusVisibleStyle={focusPaint()} style={{
-                flexDirection: "row", alignItems: "center", justifyContent: "center", minWidth: 0,
+                flexDirection: "row", alignItems: "center", justifyContent: "center", minWidth: touch() ? props.minimumItemHeight : 0,
                 gap: plain() ? itemMetric("itemGap") : compact() ? 4 : 5,
                 minHeight: Math.max(props.minimumItemHeight ?? 0, underline() ? 0 : plain() ? itemMetric("itemHeight")
                   : pill() ? 33 : compact() ? props.iconOnly ? 28 : 26 : 35),
                 width: props.iconOnly ? 28 : undefined,
-                paddingHorizontal: underline() ? 0 : props.iconOnly ? 4 : quiet() ? space(2) : surface() ? itemMetric("itemPaddingInline")
+                paddingHorizontal: underline() ? 0 : props.iconOnly ? 4 : touch() ? space(1) : quiet() ? space(2) : surface() ? itemMetric("itemPaddingInline")
                   : pill() ? 12 : compact() ? 9 : 14,
                 borderRadius: underline() ? 0 : plain() ? quiet() ? sizeToken("radius.base") : metric("itemRadius") : bare() || compact() ? 100 : 8,
                 borderCurve: "continuous", borderWidth: pill() || plain() ? sizeToken("border.width.default") : 0,

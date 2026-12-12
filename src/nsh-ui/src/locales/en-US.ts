@@ -693,6 +693,7 @@ export const enUSMessages = {
   "skills.subtitle": "Instructions and tools agents load when needed.",
   "skills.loading": "Loading installed skills…",
   "skills.refreshTooltip": "Refresh skills",
+  "skills.groups.titleShort": "Groups",
   "skills.groups.title": "Skill Groups",
   "skills.groups.subtitle": "Create and organize reusable groups of skills.",
   "skills.groups.create": "New group",
@@ -2640,6 +2641,7 @@ export const enUSMessages = {
   "files.selectAll": "Select all",
   "files.cutSelection": "Cut",
   "files.snippetDifferentWorkspace": "Open a chat in this workspace to add the selected code.",
+  "pullRequests.shortTitle": "PRs",
   "pullRequests.title": "Pull requests",
   "pullRequests.auth.manage": "Manage authentication",
   "pullRequests.auth.github": "GitHub CLI authentication",
@@ -3292,6 +3294,7 @@ export const enUSMessages = {
   "settings.polish.decisionKey": "Decision model key",
   // end work polish (round 5) — settings
   // Studio polish (round 5) — agents/skills
+  "agents.tabPrimaryShort": "Main",
   "agents.tabPrimary": "Primary",
   "agents.sourceFilter": "Filter by source",
   "agents.sectionPrimary": "Primary agents",
@@ -3889,6 +3892,7 @@ export const enUSMessages = {
   // miniapp market (wave 5)
   "market.viewLibrary": "Library",
   "market.viewMarket": "Market",
+  "market.mySubmissionsShort": "Mine",
   "market.viewSubmissions": "Submissions",
   "market.fromMarket": "Market release {{release}}",
   "market.catalogTitle": "Catalog",
@@ -4461,6 +4465,10 @@ export const enUSMessages = {
   "session.moreLines": "Show {{count}} more lines",
   "session.showMore": "Show more",
   "session.showLess": "Show less",
+  "tools.shortChanges": "Git",
+  "tools.shortTerminal": "Shell",
+  "tools.shortBrowser": "Web",
+  "tools.shortWhiteboard": "Board",
   "tools.files": "Files",
   "tools.changes": "Changes",
   "tools.terminal": "Terminal",

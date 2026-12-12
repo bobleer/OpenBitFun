@@ -373,7 +373,7 @@ export function WorkbenchTabs(props: { onNewSession?: () => void } = {}) {
         style={{ minWidth: 0, flexShrink: 1, alignSelf: "stretch" }}
         contentStyle={{ flexDirection: "row", alignItems: "center" }}>
         <View style={{ flexDirection: "row", flexShrink: 0, paddingHorizontal: space.xs }}>
-          <DocumentTabs label={tr("workbench.tabs")}
+          <DocumentTabs label={tr("workbench.tabs")} shape="row"
             tabWidth={metrics().tabWidth}
             activeAppearance={componentChromeAppearance()}
             items={tabs().map(target => {

@@ -4,7 +4,8 @@
 // corner radii (8 px controls / 12 px cards & groups), section counts, and
 // interaction feedback stay 100% unified across all 5 tabs.
 
-import { signal, Text, View, type JSX, type StyleProp, type ViewRef, type ViewStyle } from "nsh";
+import { computed, context, signal, Text, View, type JSX, type StyleProp, type ViewRef, type ViewStyle } from "nsh";
+import { ScrollArea } from "../../../../design-system/packages/nsh-ui/src/content";
 import { DesignSystemProvider } from "../../../../design-system/packages/nsh-ui/src/appearance";
 import { ActionCard } from "../../../../design-system/packages/nsh-ui/src/actions";
 import { SelectTrigger } from "../../../../design-system/packages/nsh-ui/src/controls";
@@ -31,7 +32,7 @@ import { MOTION_DURATION, pressTransition, tactileActiveStyle } from "../ui/moti
 import { DropdownMenu, type DropdownMenuItem } from "../ui/overlays";
 import { Button, IconButton, ToggleSwitch, focusRingStyle, type ButtonVariant } from "../ui/primitives";
 import { SceneCaptionInset } from "../ui/titleBar";
-import { studioCompact } from "../ui/studio";
+import { studioCompact, studioGutter } from "../ui/studio";
 
 const NON_RUNTIME_HOST_KINDS = new Set(["cloud", "mobile", "phone", "browser", "web"]);
 
@@ -107,7 +108,7 @@ export const LIBRARY_GALLERY_WIDTH = layout.pageWidth;
 
 /** Page gutter: 32, 16 on a phone-sized scene. */
 export function libraryGutter(): number {
-  return studioCompact() ? layout.phoneGutter : layout.pageGutter;
+  return studioGutter();
 }
 
 /** Touch-target dimensions for Library controls when in compact/phone layout. */
@@ -146,42 +147,52 @@ export function libraryBodyStyle(wide = false): ViewStyle {
   };
 }
 
-/**
- * Primary action bar for every Library tab:
- * - Uniform 32 px control rail (`44 px` on phone)
- * - Sub-view tabs and actions flow from the leading edge.
- * - The refresh and primary action wrap together when space is tight.
- */
+const phoneToolbar = context(false);
+
+/** On phones the actions stay within reach while long localized tab sets scroll. */
 export function LibraryToolbar(props: {
   leading?: JSX.Element;
   primary?: JSX.Element;
   wide?: boolean;
   accessibilityLabel?: string;
 }) {
+  // Read the slot once so measuring its presence never creates duplicate controls.
+  const leading = computed(() => props.leading);
+  const scrollLeading = () => compactLayout() && leading() != null;
   return (
     <View
       accessibilityLabel={props.accessibilityLabel}
       style={{
         ...libraryColumnStyle(props.wide),
-        paddingTop: space.lg,
-        paddingBottom: space.md,
+        // The tabs and icon targets each include their own inner gutter.
+        ...(scrollLeading() ? { paddingHorizontal: space.sm } : {}),
+        paddingVertical: compactLayout() ? space.sm : space.lg,
         flexDirection: "row",
         alignItems: "center",
-        flexWrap: "wrap",
-        gap: space.sm,
+        flexWrap: compactLayout() ? "nowrap" : "wrap",
+        gap: compactLayout() ? space.xs : space.sm,
       }}
     >
-      {props.leading}
+      <If when={scrollLeading()} else={leading()}>
+        <ScrollArea orientation="horizontal" scrollbarVisibility="hidden" edgeFade edgeColor={palette().canvas}
+          style={{ flex: 1, minWidth: 0 }} contentStyle={{ flexDirection: "row", alignItems: "center" }}>
+          {leading()}
+        </ScrollArea>
+      </If>
       <If when={Boolean(props.primary)}>
         <View
           style={{
-            flexShrink: 0,
+            maxWidth: "100%",
+            flexWrap: "wrap",
             flexDirection: "row",
             alignItems: "center",
-            gap: space.sm,
+            gap: compactLayout() ? 0 : space.sm,
+            flexShrink: 0,
           }}
         >
-          {props.primary}
+          <phoneToolbar.Provider value={scrollLeading()}>
+            {props.primary}
+          </phoneToolbar.Provider>
         </View>
       </If>
     </View>
@@ -199,15 +210,19 @@ export function LibraryFilterBar(props: {
   accessibilityLabel?: string;
   /** Render flush inside `StudioBody` (no extra horizontal page gutter). */
   inset?: boolean;
+  /** A single filter can share the search row on phones. */
+  singleFilter?: boolean;
 }) {
+  const stacked = () => studioCompact() && !(compactLayout() && props.singleFilter);
   return (
     <View
       accessibilityLabel={props.accessibilityLabel}
       style={{
         ...(props.inset ? { width: "100%", minWidth: 0 } : libraryColumnStyle(props.wide)),
-        paddingBottom: props.inset ? 0 : space.md,
-        flexDirection: studioCompact() ? "column" : "row",
-        alignItems: studioCompact() ? "stretch" : "center",
+        paddingBottom: props.inset ? 0 : compactLayout() ? space.md : space.lg,
+        flexDirection: stacked() ? "column" : "row",
+        flexWrap: props.singleFilter && compactLayout() ? "wrap" : "nowrap",
+        alignItems: stacked() ? "stretch" : "center",
         gap: space.sm,
       }}
     >
@@ -227,6 +242,8 @@ export function LibraryRefreshButton(props: {
     <IconButton
       icon="refresh"
       size="sm"
+      boxSize={compactLayout() ? layout.touchTarget : undefined}
+      iconSize={compactLayout() ? space.lg : undefined}
       tooltip={props.tooltip}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
@@ -247,7 +264,7 @@ export function LibraryActionButton(props: {
   accessibilityLabel?: string;
   onPress: () => void;
 }) {
-  return (
+  return <If when={phoneToolbar() ? props.leadingIcon : undefined} else={
     <Button
       label={props.label}
       variant={props.variant ?? "primary"}
@@ -261,7 +278,11 @@ export function LibraryActionButton(props: {
       style={{ paddingHorizontal: space.sm, ...libraryTouchStyle() }}
       onPress={props.onPress}
     />
-  );
+  }>
+    {icon => <IconButton icon={icon()} size="md" boxSize={layout.touchTarget} iconSize={18}
+      testID={props.accessibilityLabel} accessibilityLabel={props.label} tooltip={props.tooltip ?? props.label}
+      disabled={props.disabled} loading={props.loading} onPress={props.onPress} />}
+  </If>;
 }
 
 /** Uniform quiet right-aligned tabular count (and optional brief status) on section headers. */

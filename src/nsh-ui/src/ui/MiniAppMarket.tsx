@@ -281,6 +281,7 @@ export function SpaceCatalogToolbar(props: {
   return (
     <LibraryFilterBar inset>
       <SearchField
+        surface="filter"
         size="sm"
         pill={false}
         value={props.query}
@@ -304,6 +305,7 @@ export function SpaceCatalogToolbar(props: {
         }}
       >
         <SelectDropdown
+          surface="filter"
           options={categoryOptions()}
           value={props.category}
           size="sm"
@@ -315,6 +317,7 @@ export function SpaceCatalogToolbar(props: {
         <If when={props.sort}>
           {sort => (
             <SelectDropdown
+              surface="filter"
               options={sortOptions(sort().rankingsAvailable)}
               value={sort().value}
               size="sm"
