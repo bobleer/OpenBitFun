@@ -688,6 +688,7 @@ test("fleet entry falls back to ui_bundle_manifest when fleet_ui_bundle is unsup
 test("reconnecting to a restarted device with a newer UI shows a Reload notice and launches on click", async () => {
   const UPDATED_MANIFEST = { ...MANIFEST, version: "2.0.1" };
   let activeManifest = MANIFEST;
+  // Keep transcript hydration off the socket while the test restarts the device.
   const host = controllerHost({
     signedIn: true,
     manifest: {
@@ -698,16 +699,17 @@ test("reconnecting to a restarted device with a newer UI shows a Reload notice a
       },
     },
     bundleId: data => ((data.manifest as { version?: string })?.version === "2.0.1" ? DEVICE_BUNDLE : OWN_BUNDLE),
-  });
+  }, createDeviceBackend({ sessions: [] }));
   const app = await start(host);
-  await until(app, "label:controller-studio");
+  await until(app, "label:controller-studio >> label:nav-library");
   await app.waitFor("label:web-ui-update-notice", { state: "gone" });
 
   // Simulate `openbitfun update` restarting the CLI daemon: socket drops and reconnects with 2.0.1.
   activeManifest = UPDATED_MANIFEST;
   const firstSocketId = host.latestSocketId();
   expect(firstSocketId).toBeTruthy();
-  host.push({ id: firstSocketId!, type: "close", code: 1006, reason: "restarting" });
+  await app.host.send("openbitfun.controller.socket", { id: firstSocketId, type: "close", code: 1006, reason: "restarting" });
+  await app.waitUntil(() => host.latestSocketId() !== firstSocketId);
 
   await until(app, "label:web-ui-update-notice");
   await app.waitFor("text:OpenBitFun 2.0.1 interface is ready.");
@@ -715,7 +717,7 @@ test("reconnecting to a restarted device with a newer UI shows a Reload notice a
   expect(host.launched).toEqual([]);
 
   await app.press("label:web-ui-update-reload");
-  for (let step = 0; step < 100 && host.launched.length === 0; step += 1) await app.wait(50);
+  await app.waitUntil(() => host.launched.length > 0);
   expect(host.launched[0]).toEqual({ bundleId: DEVICE_BUNDLE, deviceId: "desk-1" });
 });
 
