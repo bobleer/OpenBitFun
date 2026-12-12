@@ -10,7 +10,7 @@ import { useFieldSurface } from "./formLayout";
 import { Icon, type LibraryIconName } from "./icon";
 import { ListboxEmpty, ListboxGroup, ListboxOption, MenuSeparator } from "./menu";
 import {
-  MOTION_DURATION, MOTION_EASE_DRAWER_BEZIER, MOTION_EASE_STANDARD, SlidingRowHighlight, createMenuItemStaggerOpacity,
+  MOTION_DURATION, MOTION_EASE_DRAWER_BEZIER, MOTION_EASE_STANDARD, SlidingRowHighlight,
   motionReduced, paintTransition, popoverOrigin, popupMenuTransform, pressTransition, tactileActiveStyle,
 } from "./motion";
 import { registerEscapeDismiss } from "./overlayStack";
@@ -257,14 +257,8 @@ function SelectPopoverSurface<T extends string>(props: Pick<SelectDropdownProps<
             radius={menuSize("itemRadius")}
           />
           <Each of={props.options} key={opt => opt.value}>
-            {(opt, index) => {
-              const rowOpacity = createMenuItemStaggerOpacity(
-                index,
-                open,
-                () => Boolean(props.instantMotion) || props.query.trim().length > 0,
-              );
-              return (
-            <ListboxGroup style={{ gap: menuSize("rowGap"), opacity: rowOpacity() }}
+            {opt => (
+              <ListboxGroup style={{ gap: menuSize("rowGap") }}
                 onLayout={event => updateRowMetric(opt().value, { wrapY: event.bounds.origin.y })}>
                 <If when={opt().separator}><MenuSeparator style={{ marginVertical: space(1), marginHorizontal: space(1) * 1.5 }} /></If>
                 <ListboxOption
@@ -327,8 +321,7 @@ function SelectPopoverSurface<T extends string>(props: Pick<SelectDropdownProps<
                   />
                 </ListboxOption>
               </ListboxGroup>
-              );
-            }}
+            )}
           </Each>
           <If when={props.options.length === 0}>
             <ListboxEmpty label={props.emptyLabel ?? props.labels.empty} />

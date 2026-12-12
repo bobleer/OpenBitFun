@@ -405,6 +405,7 @@ import {
   savePoolDraft,
   type ModelPool,
 } from "../poolStore";
+import { ModelFilterField } from "./ModelFilterField";
 import { ModelPoolEditor, poolStrategyLabel } from "./ModelPoolEditor";
 import {
   closeQuickActionDraft,
@@ -560,6 +561,8 @@ import {
   MOTION_DURATION,
   SmoothDisclosure,
   SmoothSwap,
+  isHeadlessMotionSync,
+  motionReduced,
   paintTransition,
   pressTransition,
   rotatingChevronStyle,
@@ -1131,6 +1134,11 @@ function registerSectionAnchor(id: string, ref: ViewRef | null): void {
     pendingAnchor = null;
     ref.reveal({ vertical: "start" });
   }
+}
+
+/** A disclosure at the bottom of a scroll view must bring its new controls into view. */
+function revealAdvancedSettings(section: ViewRef | null): void {
+  section?.reveal({ vertical: "start", animated: !motionReduced() && !isHeadlessMotionSync() });
 }
 
 /** Sub-tab active inside `Settings › Models` so providers, pools and network stay compact. */
@@ -5216,6 +5224,15 @@ function groupCountText(group: ModelProviderGroup): string {
 function ModelSection() {
   void loadModels();
   const providerGroupExpanded = signal<Record<string, boolean>>({});
+  const editorFilterActive = signal(false);
+  let advancedSection: ViewRef | null = null;
+  const toggleAdvanced = () => {
+    const open = !modelAdvancedOpen();
+    modelAdvancedOpen.set(open);
+    // The last row can sit directly above the footer. Reveal only on an
+    // explicit open, so editing an existing model keeps its original focus.
+    if (open) revealAdvancedSettings(advancedSection);
+  };
   const firstModelStep = signal(false);
   const providerDeleteArmed = signal(false);
   const providerDeleting = signal(false);
@@ -5249,9 +5266,19 @@ function ModelSection() {
     const members = new Set(group ? group.modelIds : []);
     return new Set(storedModels().filter(model => members.has(model.id)).map(model => model.model_name));
   });
-  const discoveredMatches = () => {
+  const visibleProviders = computed(() => catalogProviders());
+  const matchesCustom = computed(() => {
+    const query = modelCatalogQuery().trim().toLowerCase();
+    return !query || "custom".includes(query) || tr("common.custom").toLowerCase().includes(query);
+  });
+  const applyPreset = (id: string) => {
+    resetRemoteDiscovery();
+    chooseCatalogProvider(id);
+  };
+  const discoveredOptions = computed(() => mergedDiscoveredOptions(modelDraft()));
+  const discoveredMatches = computed(() => {
     const query = discoverySearchQuery().trim().toLowerCase();
-    const all = mergedDiscoveredOptions(modelDraft());
+    const all = discoveredOptions();
     if (!query) return all;
     return all.filter(
       opt =>
@@ -5259,11 +5286,9 @@ function ModelSection() {
         opt.label.toLowerCase().includes(query) ||
         (opt.description ?? "").toLowerCase().includes(query),
     );
-  };
-  const isDiscoveredSelected = (id: string): boolean => {
-    const key = id.trim().toLowerCase();
-    return selectedDiscoveredIds().some(item => item.trim().toLowerCase() === key);
-  };
+  });
+  const selectedKeys = computed(() => new Set(selectedDiscoveredIds().map(id => id.trim().toLowerCase())));
+  const isDiscoveredSelected = (id: string) => selectedKeys().has(id.trim().toLowerCase());
   const urlPreview = signal("");
   effect(() => {
     if (!modelFormOpen()) {
@@ -5288,7 +5313,7 @@ function ModelSection() {
   const adding = () => action() === "create" || action() === "addModels";
   // Adding picks any number of models in place: discovered, from the catalog, or typed.
   const choosingModels = () => modelFields() && (adding() || (!action() && !modelDraft().editingId));
-  const chosenCount = () => chosenModelIds(modelDraft()).length;
+  const chosenCount = computed(() => chosenModelIds(modelDraft()).length);
   const busy = () => modelEditorSaving() || providerDeleting();
   const canSubmit = () => !busy() && (choosingModels() ? chosenCount() > 0 : (!action() || (
     (!modelFields() || Boolean(modelDraft().modelName.trim())) &&
@@ -5399,9 +5424,14 @@ function ModelSection() {
   const hasActiveSearch = () => modelSearchQuery().trim().length > 0;
   const filterControlSize = () => compactLayout() ? "md" : "sm";
 
-  // Provider groups start collapsed; search opens matching groups and newly added providers reveal themselves.
+  // New queries reveal all matches. Folding a result must not replace the unfiltered state.
+  const filteredExpansion = signal<Record<string, boolean>>({});
+  const changeModelQuery = (value: string) => {
+    if (modelSearchQuery().trim().toLowerCase() !== value.trim().toLowerCase()) filteredExpansion.set({});
+    modelSearchQuery.set(value);
+  };
   const isGroupExpanded = (key: string): boolean =>
-    hasActiveSearch() || (providerGroupExpanded()[key] ?? false);
+    hasActiveSearch() ? (filteredExpansion()[key] ?? true) : (providerGroupExpanded()[key] ?? false);
 
   const allGroupsExpanded = () => {
     const list = groups();
@@ -5474,14 +5504,14 @@ function ModelSection() {
               position: "relative",
             }}
           >
-            <SearchField
+            <ModelFilterField
               value={modelSearchQuery()}
               placeholder={tr("settings.models.searchPlaceholder")}
               accessibilityLabel="models-filter-search"
               size={filterControlSize()}
               pill={false}
               style={{ flex: 1, minWidth: 160 }}
-              onChange={value => modelSearchQuery.set(value)}
+              onChange={changeModelQuery}
             />
             <If when={groups().length > 1 && !hasActiveSearch()}>
               <Button
@@ -5544,7 +5574,8 @@ function ModelSection() {
                       accessibilityState={{ expanded: expanded() }}
                       onPress={() => {
                         const current = expanded();
-                        providerGroupExpanded.update(prev => ({ ...prev, [group().key]: !current }));
+                        const expansion = hasActiveSearch() ? filteredExpansion : providerGroupExpanded;
+                        expansion.update(prev => ({ ...prev, [group().key]: !current }));
                       }}
                       style={{
                         flex: 1,
@@ -5647,6 +5678,7 @@ function ModelSection() {
           size={connectionFields() || choosingModels() ? "lg" : "md"}
           height={!action() || newConnection() || choosingModels() ? designTokens.metrics.dialog.panelBlockSize : undefined}
           accessibilityLabel="model-editor-modal"
+          closeOnEscape={!editorFilterActive()}
           onClose={closeEditor}
           footer={
             <View
@@ -5734,20 +5766,22 @@ function ModelSection() {
               <View style={{ gap: space.sm }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
                   <View style={{ flex: 1, minWidth: 200 }}><ModelFieldLabel text={tr("settings.models.discoverHint")} /></View>
-                  <SearchField
+                  <ModelFilterField
+                    onEscapeActive={editorFilterActive.set}
                     size="sm"
                     value={modelCatalogQuery()}
                     placeholder={tr("common.filter")}
                     accessibilityLabel="model-filter"
                     style={{ width: settingsCompact() ? "100%" : 180 }}
-                    onChange={value => setCatalogQuery(value)}
+                    onChange={setCatalogQuery}
+                    onSubmit={() => {
+                      const matches = visibleProviders();
+                      if (!matchesCustom() && matches.length === 1) applyPreset(matches[0].id);
+                    }}
                   />
                 </View>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
-                  <If when={(() => {
-                    const query = modelCatalogQuery().trim().toLowerCase();
-                    return !query || "custom".includes(query) || tr("common.custom").toLowerCase().includes(query);
-                  })()}>
+                  <If when={matchesCustom()}>
                     <SelectableChip
                       label={tr("common.custom")}
                       active={modelCatalogProvider() === null}
@@ -5758,16 +5792,13 @@ function ModelSection() {
                       }}
                     />
                   </If>
-                  <Each of={catalogProviders()} key={provider => provider.id}>
+                  <Each of={visibleProviders()} key={provider => provider.id}>
                     {provider => (
                       <SelectableChip
                         label={provider().name}
                         active={modelCatalogProvider() === provider().id}
                         accessibilityLabel={`model-catalog-provider-${provider().id}`}
-                        onPress={() => {
-                          resetRemoteDiscovery();
-                          chooseCatalogProvider(provider().id);
-                        }}
+                        onPress={() => applyPreset(provider().id)}
                       />
                     )}
                   </Each>
@@ -5783,11 +5814,7 @@ function ModelSection() {
                     />
                   </If>
                 </View>
-                <If when={(() => {
-                  const query = modelCatalogQuery().trim().toLowerCase();
-                  const matchesCustom = !query || "custom".includes(query) || tr("common.custom").toLowerCase().includes(query);
-                  return !matchesCustom && catalogProviders().length === 0;
-                })()}>
+                <If when={!matchesCustom() && visibleProviders().length === 0}>
                   <Text style={textStyle("caption")}>{tr("common.noMatchingOptions")}</Text>
                 </If>
                 <If when={modelCatalogNotice() !== ""}>
@@ -5870,13 +5897,20 @@ function ModelSection() {
                   <View style={{ flex: 1, minWidth: 120 }}>
                     <ModelFieldLabel text={tr("settings.models.chooseFromEndpoint")} />
                   </View>
-                  <SearchField
+                  <ModelFilterField
+                    onEscapeActive={editorFilterActive.set}
                     size="sm"
                     value={discoverySearchQuery()}
                     placeholder={tr("settings.models.discoverSearch")}
                     accessibilityLabel="model-discovery-search"
                     style={{ width: settingsCompact() ? "100%" : 200 }}
                     onChange={value => discoverySearchQuery.set(value)}
+                    onSubmit={() => {
+                      const matches = discoveredMatches();
+                      if (discoverySearchQuery().trim() && matches.length === 1 && !configuredModelNames().has(matches[0].id)) {
+                        toggleDiscoveredModel(matches[0].id);
+                      }
+                    }}
                   />
                   <IconButton
                     icon="refresh"
@@ -5975,35 +6009,9 @@ function ModelSection() {
               </View>
             </If>
             {/* Everything set once or rarely: folded, open when the entry already uses it. */}
-            <View style={{ position: "relative", gap: space.md }}>
+            <View ref={node => { advancedSection = node; }} style={{ position: "relative" }}>
               <RowSeparator edge="top" />
-              <View
-                role="button"
-                accessibilityLabel="model-more-options"
-                accessibilityState={{ expanded: modelAdvancedOpen() }}
-                hitSlop={touchSlop(controlHeight.sm)}
-                onPress={() => modelAdvancedOpen.update(open => !open)}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: space.sm,
-                  minHeight: compactLayout() ? layout.touchTarget : controlHeight.sm,
-                  marginTop: space.sm,
-                  cursor: "pointer",
-                  userSelect: "none",
-                  ...pressTransition(MOTION_DURATION.fast),
-                }}
-                activeStyle={tactileActiveStyle(0.99)}
-                focusVisibleStyle={focusRingStyle()}
-              >
-                <View style={{ flexShrink: 0, ...rotatingChevronStyle(modelAdvancedOpen()) }}>
-                  <Icon name="chevron-right" size={13} color={palette().textMuted} />
-                </View>
-                <Text style={{ ...textStyle("label", { color: palette().textSecondary }), fontWeight: "600" }}>
-                  {tr("settings.models.advanced")}
-                </Text>
-              </View>
-              <If when={modelAdvancedOpen()}>
+              <SmoothDisclosure open={modelAdvancedOpen} contentGap={space.md} content={() => (
                 <View style={{ gap: space.md }}>
                   <If when={!action()}>
                     <ModelFormField
@@ -6120,7 +6128,34 @@ function ModelSection() {
                     </View>
                   </If>
                 </View>
-              </If>
+              )}>
+                <View
+                  role="button"
+                  accessibilityLabel="model-more-options"
+                  accessibilityState={{ expanded: modelAdvancedOpen() }}
+                  hitSlop={touchSlop(controlHeight.sm)}
+                  onPress={toggleAdvanced}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: space.sm,
+                    minHeight: compactLayout() ? layout.touchTarget : controlHeight.sm,
+                    marginTop: space.sm,
+                    cursor: "pointer",
+                    userSelect: "none",
+                    ...pressTransition(MOTION_DURATION.fast),
+                  }}
+                  activeStyle={tactileActiveStyle(0.99)}
+                  focusVisibleStyle={focusRingStyle()}
+                >
+                  <View style={{ flexShrink: 0, ...rotatingChevronStyle(modelAdvancedOpen()) }}>
+                    <Icon name="chevron-right" size={13} color={palette().textMuted} />
+                  </View>
+                  <Text style={{ ...textStyle("label", { color: palette().textSecondary }), fontWeight: "600" }}>
+                    {tr("settings.models.advanced")}
+                  </Text>
+                </View>
+              </SmoothDisclosure>
             </View>
           </View>
         </ModalDialog>
@@ -7259,6 +7294,7 @@ function MemorySettingsSection() {
   const toggleAdvanced = () => {
     if (advanced() && activeSettingsAnchor() === "memory-processing") activeSettingsAnchor.set(null);
     advanced.set(!advanced());
+    if (advanced()) revealAdvancedSettings(sectionAnchorRefs["memory-processing"]);
   };
   async function confirmReset() {
     if (actionsDisabled() || !confirm()) return;
@@ -7319,7 +7355,14 @@ function MemorySettingsSection() {
       </Each>
     </SettingsGroup>
     <Anchor id="memory-processing">
-      <View style={{ minWidth: 0, gap: space.md }}>
+      <SmoothDisclosure open={advanced} style={{ minWidth: 0 }} contentGap={space.md} content={() => (
+        <SettingsSection title="" flush notice={sectionNotice("memory-processing")}
+          onDismissNotice={() => setSectionNotice("memory-processing", "")}>
+          <Each of={memoryAdvancedFields} key={field => field.id}>
+            {(field, index) => <FieldRow spec={field()} first={index() === 0} disabled={disabled()} />}
+          </Each>
+        </SettingsSection>
+      )}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
           <Text role="header" style={{ ...textStyle("sectionTitle"), flex: 1, minWidth: 0 }}>
             {tr("settings.memory.advanced")}
@@ -7328,15 +7371,7 @@ function MemorySettingsSection() {
             tooltip={advancedLabel()} accessibilityLabel={advancedLabel()}
             testID="memory-advanced-toggle" expanded={advanced()} onPress={toggleAdvanced} />
         </View>
-        <If when={advanced()}>
-          <SettingsSection title="" flush notice={sectionNotice("memory-processing")}
-            onDismissNotice={() => setSectionNotice("memory-processing", "")}>
-            <Each of={memoryAdvancedFields} key={field => field.id}>
-              {(field, index) => <FieldRow spec={field()} first={index() === 0} disabled={disabled()} />}
-            </Each>
-          </SettingsSection>
-        </If>
-      </View>
+      </SmoothDisclosure>
     </Anchor>
     <ModalDialog open={confirm() !== null} size="sm" title={resetLabel()}
       subtitle={tr(isResetSettings() ? "settings.memory.resetSettingsConfirm" : "settings.memory.resetConfirm")}
@@ -9376,6 +9411,9 @@ function SettingsPageViewport(props: { pageId: SettingsPageId; deviceId: string;
   // The parent keys this viewport by page and device. Save offsets only in the
   // active device context, and let an explicit section request win over an offset.
   const { pageId, deviceId } = props;
+  // SmoothSwap animates the entire page. A second fade only belongs to a
+  // delayed body that replaces the loading message after the page arrives.
+  const loadingAtMount = !untracked(settingsLoaded);
   if (settingsScrollDevice !== deviceId) {
     settingsScrollDevice = deviceId;
     settingsPageOffsets.clear();
@@ -9464,7 +9502,7 @@ function SettingsPageViewport(props: { pageId: SettingsPageId; deviceId: string;
             onDismiss={() => settingsNotice.set("")} />}
         </If>
         <If when={settingsLoaded()} else={<Text style={textStyle("caption")}>{tr("settings.loading")}</Text>}>
-          <View style={subtleCrossfadeMotion().style}>
+          <View style={loadingAtMount ? subtleCrossfadeMotion().style : undefined}>
             <ConfigFormCompactContext.Provider value={compactForm}>
               <SettingsTextSelectionContext.Provider value={true}>
                 <SettingsPageBody pageId={pageId} />

@@ -166,7 +166,7 @@ export function NumberBadge(props: { value: number | string; label?: string; sty
   </View>;
 }
 
-/** Returns the same RGB color at 0 alpha so Canvas 2D gradients never pass through dark gray (`rgba(0,0,0,0)`). */
+/** Keep the original RGB channels at zero alpha so the Canvas fade avoids a dark fringe. */
 function withZeroAlpha(color: string): string {
   const c = color.trim();
   if (c.startsWith("#")) {

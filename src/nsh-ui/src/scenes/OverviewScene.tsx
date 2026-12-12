@@ -12,7 +12,8 @@ import { homeUsageActivity, loadAccountActivity, overviewLoading, overviewResour
 import { tr } from "../i18n";
 import { skillsTab } from "../skillsCatalogStore";
 import { deviceContext, navigateScene } from "../state";
-import { componentAppearance, layout, palette, space, textSize, textStyle } from "../theme";
+import { componentAppearance, layout, palette, space, textSize, textStyle, uiFontScale } from "../theme";
+import { paintTransition } from "../ui/motion";
 import { FloatingNotice } from "../ui/overlays";
 import { Button } from "../ui/primitives";
 import { CaptionDragStrip } from "../ui/titleBar";
@@ -53,7 +54,7 @@ function OverviewResource(props: {
     hoverStyle={{ backgroundColor: token("color.action.neutral.surface") }}
     activeStyle={{ backgroundColor: token("color.action.neutral.surfacePressed") }}
     style={{ position: "relative", flexBasis: 148, flexGrow: 1, flexShrink: 1, minWidth: 0, minHeight: 112, padding: space.lg,
-      alignItems: "stretch", cursor: "pointer", userSelect: "none" }}>
+      alignItems: "stretch", cursor: "pointer", userSelect: "none", ...paintTransition() }}>
     <View style={{ minWidth: 0, gap: space.sm, pointerEvents: "none" }}>
       <Text style={{ ...textStyle("label"), fontWeight: "600" }}>{props.label}</Text>
       <If when={count()}>{value => <Text style={textStyle("pageTitle", { tabular: true })}>{value()}</Text>}</If>
@@ -65,32 +66,47 @@ function OverviewResource(props: {
         alignItems: "center", justifyContent: "center", pointerEvents: "none" }}>
         <View testID={`${props.testID}-divider`} style={{ width: dividerAbove() ? space.x6l : 1,
           height: dividerAbove() ? 1 : space.x6l, backgroundColor: palette().borderSubtle,
-          opacity: groupHovered() ? 0 : 1, pointerEvents: "none" }} />
+          opacity: groupHovered() ? 0 : 1, pointerEvents: "none", ...paintTransition() }} />
       </View>
     </If>
   </NativeButton>;
 }
 
 function OverviewUsage() {
+  const width = signal(0);
+  const split = () => width() > 0 && width() < 580 * uiFontScale();
+  const list = () => width() > 0 && width() < 300 * uiFontScale();
   const usage = () => usageSummary();
   const metrics = () => overviewUsageMetrics();
   const days = (count: number) => tr("overview.days", { count: formatCount(count) || "0" });
+  const usageLabel = (label: string) => {
+    const period = usage()?.days;
+    return period ? `${label} · ${days(period)}` : label;
+  };
   const items = () => [
-    { label: tr("overview.totalTokens"), value: usage() ? formatTokens(usage()!.totalTokens) || "0" : "—" },
+    { label: usageLabel(tr("overview.totalTokens")), value: usage() ? formatTokens(usage()!.totalTokens) || "0" : "—" },
+    { label: usageLabel(tr("settings.usage.requests")), value: usage() ? formatCount(usage()!.totalRequests) : "—" },
     { label: tr("overview.peakTokens"), value: homeUsageActivity() ? formatTokens(metrics().peakTokens) || "0" : "—" },
-    { label: tr("overview.longestTask"), value: "—" },
     { label: tr("overview.longestStreak"), value: homeUsageActivity() ? days(metrics().longestStreak) : "—" },
     { label: tr("overview.currentStreak"), value: homeUsageActivity() ? days(metrics().currentStreak) : "—" },
   ];
-  return <View role="group" accessibilityLabel={tr("overview.usage")} style={{
-    flexDirection: "row", flexWrap: "wrap", minHeight: 88, borderRadius: layout.canvasRadius, borderWidth: 1,
-    borderColor: palette().borderSubtle, alignItems: "center", paddingVertical: space.lg,
-  }}>
+  // Keep the two window totals together above the three activity metrics on narrow screens.
+  return <View role="group" accessibilityLabel={tr("overview.usage")}
+    onLayout={event => width.set(event.bounds.size.width)}
+    style={{ flexDirection: list() ? "column" : "row", flexWrap: list() ? "nowrap" : "wrap",
+      rowGap: list() ? space.sm : space.lg, minHeight: 88, paddingHorizontal: list() ? space.md : 0,
+      borderRadius: layout.canvasRadius, borderWidth: 1, borderColor: palette().borderSubtle, paddingVertical: space.lg }}>
     <Each of={items()} key={item => item.label}>{(item, index) =>
-      <View style={{ minWidth: 96, flex: 1, alignItems: "center", paddingHorizontal: space.sm, gap: space.sm,
-        borderLeftWidth: index() === 0 ? 0 : 1, borderColor: palette().borderSubtle }}>
+      <View style={{ minWidth: 0, alignItems: "center", gap: space.sm, ...(list() ? {
+        flexDirection: "row-reverse", justifyContent: "space-between",
+      } : {
+        flexGrow: !split() && index() === 0 ? 1.35 : 1,
+        flexBasis: split() ? (index() < 2 ? "50%" : "33%") : 0,
+        paddingHorizontal: space.xs,
+        borderLeftWidth: index() === 0 || (split() && index() === 2) ? 0 : 1, borderColor: palette().borderSubtle,
+      }) }}>
         <Text style={textStyle("body", { tabular: true })}>{overviewLoading() ? "…" : item().value}</Text>
-        <Text style={{ ...textStyle("caption"), textAlign: "center", numberOfLines: 2 }}>{item().label}</Text>
+        <Text style={{ ...textStyle("caption"), textAlign: list() ? "left" : "center", flexShrink: 1, minWidth: 0 }}>{item().label}</Text>
       </View>
     }</Each>
   </View>;

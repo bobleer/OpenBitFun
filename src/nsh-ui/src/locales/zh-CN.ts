@@ -5103,6 +5103,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "spaces.p4.opening": "正在打开 {{space}}…",
   "spaces.p4.released": "{{space}} 已移到独立窗口。",
   "spaces.p4.replaced": "{{space}} 已在另一个屏幕上打开。",
+  "spaces.p4.profileBusy": "另一个 OpenBitFun 实例正在运行此配置下的小应用。请在那里打开空间，或退出那个实例后重启当前实例。",
   "spaces.p4.failed": "无法打开此空间：{{error}}",
   "spaces.p4.tryAgain": "重试",
   "spaces.p4.openHere": "在这里打开",

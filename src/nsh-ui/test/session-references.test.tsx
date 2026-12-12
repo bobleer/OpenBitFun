@@ -1080,3 +1080,36 @@ test("a capable CLI fleet peer supports ACP and session reference mentions via c
   await app.press("mention-option-Archive review");
   await app.waitFor("session-reference-Archive review");
 });
+
+test("the detached reference search stays in place as its results shrink and clear", async () => {
+  for (const viewport of [desktop, { width: 320, height: 630, platform: "ios" as const }]) {
+    const { backend } = promptReferenceBackend();
+    const base = backend.handlers["openbitfun.invoke"];
+    backend.handlers["openbitfun.invoke"] = data => {
+      const { action } = data as { action?: string };
+      if (action === "search_files" || action === "search_referenceable_sessions") return { ok: true, value: [] };
+      return base(data);
+    };
+    const app = await open("../App.tsx", { ...viewport, host: { handlers: backend.handlers } });
+    await openSession(app, "NSH skeleton");
+    await app.press("composer-plus");
+    await app.press("Reference");
+    await app.waitFor("id:mention-source-list");
+    const fieldY = () => app.layout("mention-query")!.y;
+    const initialY = fieldY();
+    await app.type("mention-query", "zzmissing");
+    await app.waitFor("No references match “zzmissing”");
+    expect(Math.abs(fieldY() - initialY)).toBeLessThanOrEqual(1);
+    await app.clear("mention-query");
+    await app.waitFor("id:mention-source-list");
+    expect(Math.abs(fieldY() - initialY)).toBeLessThanOrEqual(1);
+    await app.type("mention-query", "zzmissing");
+    await app.waitFor("No references match “zzmissing”");
+    await app.keyboard.press("escape");
+    await app.press("composer-plus");
+    await app.press("Reference");
+    await app.waitFor("id:mention-source-list");
+    expect(app.value("mention-query")).toBe("");
+    expect(app.shows("No references match “zzmissing”")).toBe(false);
+  }
+});

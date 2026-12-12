@@ -31,6 +31,7 @@ test("provider settings, scoped add and model edit expose only the fields each o
     const { action, request } = data as { action: string; request: Record<string, unknown> };
     if (action === "get_ai_model_settings") return { ok: true, value: view(), transport: "dev" };
     if (action === "list_ai_models_by_config") return { ok: true, value: [
+      { id: "model-alpha" },
       { id: "model-beta", context_window: 128000, max_tokens: 64000 },
     ], transport: "dev" };
     if (action === "update_ai_model_provider") {
@@ -88,6 +89,19 @@ test("provider settings, scoped add and model edit expose only the fields each o
   expect(app.shows("model-api-key")).toBe(false);
   expect(app.shows("model-base-url")).toBe(false);
   expect(app.shows("model-filter")).toBe(false);
+  expect(app.enabled("save-model")).toBe(false);
+  await app.type("model-discovery-search", "alpha");
+  await app.submit("model-discovery-search");
+  expect(app.enabled("save-model")).toBe(false);
+  await app.clear("model-discovery-search");
+  await app.type("model-discovery-search", "beta");
+  await app.submit("model-discovery-search");
+  expect(app.enabled("save-model")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor("model-discovery-option-model-alpha");
+  expect(app.value("model-discovery-search")).toBe("");
+  expect(app.enabled("save-model")).toBe(true);
+  await app.press("model-discovery-option-model-beta");
   expect(app.enabled("save-model")).toBe(false);
   await app.press("model-discovery-option-model-beta");
   await app.press("save-model");
@@ -148,7 +162,15 @@ test("a new provider keeps its connection across steps and saves discovered mode
   await app.type("model-base-url", "https://lab.example/v1");
   await app.type("model-api-key", "fixture-only");
   await app.press("model-more-options");
+  await app.waitFor("model-custom-headers");
+  const firstAdvancedField = app.layout("model-custom-headers")!;
+  expect(firstAdvancedField.y + firstAdvancedField.height).toBeLessThanOrEqual(app.layout("save-model")!.y);
   await app.type("model-custom-request-body", '{"temperature":0.2}');
+  await app.press("model-more-options");
+  await app.waitFor("model-custom-headers", { state: "gone" });
+  await app.press("model-more-options");
+  await app.waitFor("model-custom-headers");
+  expect(app.value("model-custom-request-body")).toBe('{"temperature":0.2}');
   await app.press("model-body-trim");
   await app.press("save-model");
   expect(writes).toHaveLength(0);
@@ -208,7 +230,17 @@ test("provider presets expand, collapse and search the full catalog", async () =
     expect(app.shows(`model-catalog-provider-${provider.id}`)).toBe(true);
   }
   expect(app.shows("model-catalog-toggle")).toBe(false);
+  // Enter only applies an unambiguous preset. Escape clears the filter before closing the editor.
+  await app.submit("model-filter");
+  expect(app.value("model-base-url")).toBe("https://custom.example/v1");
   await app.clear("model-filter");
+  await app.type("model-filter", "anthropic");
+  await app.submit("model-filter");
+  expect(app.value("model-base-url")).toBe(endpoint);
+  await app.keyboard.press("escape");
+  await app.waitFor("model-catalog-toggle");
+  expect(app.value("model-filter")).toBe("");
+  expect(app.value("model-base-url")).toBe(endpoint);
   await app.press("model-catalog-toggle");
   await app.press("model-editor-cancel");
   await app.press("add-model");

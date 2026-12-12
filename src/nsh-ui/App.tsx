@@ -3191,7 +3191,7 @@ function PhoneTopBar() {
               variant="quiet"
               accessibilityLabel="phone-search"
               tooltip={tr("nav.search")}
-              onPress={() => openGlobalSearch()}
+              onPress={() => openGlobalSearch("", { trigger: "pointer" })}
               style={{ width: layout.touchTarget, height: layout.touchTarget, borderRadius: radii.pill }}
             />
           </If>
@@ -3333,7 +3333,7 @@ function CompactDrawer(props: { open: () => boolean }) {
           tooltip={tr("nav.search")}
           onPress={() => {
             drawerOpen.set(false);
-            openGlobalSearch();
+            openGlobalSearch("", { trigger: "pointer" });
           }}
           style={{ width: layout.touchTarget, height: layout.touchTarget }}
         />

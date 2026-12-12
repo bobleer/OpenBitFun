@@ -617,3 +617,25 @@ test("single-device picker hides its device header, multi-device strips .local, 
   expect(multi.app.shows("id:model-device-dev-b >> text:dev-gpu-01")).toBe(true);
   expect(multi.app.shows("text:dev-gpu-01.local")).toBe(false);
 });
+
+test("the model search field stays put as a phone or desktop query narrows to no matches", async () => {
+  for (const size of [DESKTOP, { width: 320, height: 630, platform: "ios" as const }]) {
+    const backend = createBackend();
+    const host = fleetObpHost(backend, { fleet: ENTRY, navigator: navigator(), fleetModels: CATALOG });
+    const app = await open("./fixtures/obpApp.tsx", { ...size, host: { handlers: host.handlers } });
+    await openSession(app, "Fix flaky test");
+    await app.press("bot-capsule-trigger");
+    await app.waitFor("label:model-option-cfg-primary");
+    const fieldY = () => app.layout("model-picker-search")!.y;
+    const original = fieldY();
+    await app.type("model-picker-search", "linux-box");
+    await app.waitFor("label:model-option-fleet:dev-b/big");
+    expect(Math.abs(fieldY() - original)).toBeLessThanOrEqual(1);
+    await app.type("model-picker-search", "-missing");
+    await app.waitFor("text:No matching models");
+    expect(Math.abs(fieldY() - original)).toBeLessThanOrEqual(1);
+    await app.clear("model-picker-search");
+    await app.waitFor("label:model-option-cfg-primary");
+    expect(Math.abs(fieldY() - original)).toBeLessThanOrEqual(1);
+  }
+});

@@ -601,6 +601,15 @@ test("Home resource buttons fill their tiles within the centered content column"
   expect(dividerOpacity()).toBe(1);
 
   await app.waitFor("id:overview-activity");
+  expect(app.texts()).toContain("Total tokens · 30 days");
+  expect(app.texts()).toContain("Requests · 30 days");
+  expect(app.texts()).toContain("42");
+  const usageLabels = () => ["Total tokens · 30 days", "Requests · 30 days", "Daily token peak"]
+    .map(label => app.layout(`text:${label}`)!);
+  const [tokens, requests, peak] = usageLabels();
+  expect(tokens.height).toBe(peak.height);
+  expect(tokens.y).toBe(requests.y);
+  expect(tokens.y).toBe(peak.y);
   expect(app.viewStyle("id:overview-activity")?.backgroundColor ?? null).toBeNull();
 
   const scene = app.layout("id:personal-overview")!;
@@ -626,6 +635,10 @@ test("Home resource buttons fill their tiles within the centered content column"
     await app.waitFor("id:overview-agents");
   }
 
+  await app.setViewport(375, 1300);
+  const [narrowTokens, narrowRequests, narrowPeak] = usageLabels();
+  expect(narrowTokens.y).toBe(narrowRequests.y);
+  expect(narrowPeak.y).toBeGreaterThan(narrowRequests.y + narrowRequests.height);
   await app.setViewport(340, 1300);
   const narrowScene = app.layout("id:personal-overview")!;
   expect(app.layout("id:overview-content")?.width).toBe(narrowScene.width);
@@ -637,6 +650,29 @@ test("Home resource buttons fill their tiles within the centered content column"
   const stackedDivider = app.layout(dividerId)!;
   expect([stackedDivider.y, stackedDivider.width, stackedDivider.height]).toEqual([stackedAssistants.y, space.x6l, 1]);
   expect(Math.abs((stackedDivider.x - stackedAssistants.x) * 2 + stackedDivider.width - stackedAssistants.width)).toBeLessThanOrEqual(1);
+});
+
+test("Home metrics keep narrow labels and large numbers on the same row", async () => {
+  for (const [language, customPx, requests] of [
+    ["en-US", 20, "Requests · 30 days"],
+    ["zh-CN", 14, "请求数 · 30 天"],
+    ["zh-TW", 20, "請求數 · 30 天"],
+  ] as const) {
+    const backend = createBackend({ configs: { app: { language } }, fontPreference: { uiSize: { level: "custom", customPx } } });
+    const app = await open("./fixtures/windowsCaptionApp.tsx", {
+      platform: "windows", width: 1440, height: 900, host: { handlers: backend.handlers },
+    });
+    await app.press("nav-overview");
+    await app.waitFor(`text:${requests}`);
+    for (const width of [340, 320]) {
+      await app.setViewport(width, 1300);
+      const label = app.layout(`text:${requests}`)!;
+      const value = app.layout("text:42")!;
+      expect(label.x + label.width).toBeLessThan(value.x);
+      expect(value.x + value.width).toBeLessThan(width);
+      expect(Math.abs(label.y + label.height / 2 - value.y - value.height / 2)).toBeLessThanOrEqual(1);
+    }
+  }
 });
 
 test("Windows scene and sidebar follow the active appearance's surface colors", async () => {

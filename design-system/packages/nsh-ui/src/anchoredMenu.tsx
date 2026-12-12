@@ -6,7 +6,7 @@ import { focusPaint, sizeToken, space, token, useAppearance, type UiAppearance }
 import { Icon, type LibraryIconName } from "./icon";
 import { MenuConfirmItem, MenuItem, MenuList, MenuSection, MenuSeparator } from "./menu";
 import {
-  MOTION_DURATION, MOTION_EASE_DRAWER_BEZIER, SlidingRowHighlight, createMenuItemStaggerOpacity,
+  MOTION_DURATION, MOTION_EASE_DRAWER_BEZIER, SlidingRowHighlight,
   popoverOrigin, popupMenuTransform, pressTransition, tactileActiveStyle,
 } from "./motion";
 import { registerEscapeDismiss } from "./overlayStack";
@@ -398,12 +398,10 @@ function AnchoredMenuList(props: Pick<DropdownMenuProps, "compactItemHeight" | "
             />
           </If>
           <Each of={props.items} key={item => item.id}>
-            {(item, index) => {
-              const rowOpacity = createMenuItemStaggerOpacity(index, open, () => Boolean(props.instantMotion));
-              return (
+            {item => (
               <View
                 onLayout={event => updateRowMetric(item().id, { wrapY: event.bounds.origin.y })}
-                style={{ gap: menuSize("rowGap"), opacity: rowOpacity() }}
+                style={{ gap: menuSize("rowGap") }}
               >
                 <If when={item().separator}><MenuSeparator /></If>
                 <If when={item().header && item().label}><MenuSection label={item().label} /></If>
@@ -539,8 +537,7 @@ function AnchoredMenuList(props: Pick<DropdownMenuProps, "compactItemHeight" | "
                   </If>
                 </If>
               </View>
-              );
-            }}
+            )}
           </Each>
         </View>
       </Scroll>

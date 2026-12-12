@@ -794,6 +794,9 @@ function localizeHostErrorForLocale(locale: AppLocale, raw: unknown, source: Err
   const text = extractRawErrorMessage(raw);
   if (!text) return "";
 
+  if (text.includes("miniapp_inline (another OpenBitFun host owns MiniApps for this profile")) {
+    return trForLocale(locale, "spaces.p4.profileBusy");
+  }
   if (/Failed to delete (?:persisted )?session: (?:session_in_use: )?Session is already open for writing:/i.test(text)) {
     return trForLocale(locale, "sessions.deleteWriterBusy");
   }

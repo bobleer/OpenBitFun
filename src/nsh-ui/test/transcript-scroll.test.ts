@@ -5,7 +5,7 @@
 
 import { expect, test } from "nsh/test";
 import type { ScrollEvent, WheelEvent } from "nsh";
-import { createTranscriptScrollController, type ScrollContainerTarget } from "../src/transcriptScroll";
+import { canAnimateTranscriptScroll, createTranscriptScrollController, type ScrollContainerTarget } from "../src/transcriptScroll";
 import { buildTranscriptBlockProjection, TRANSCRIPT_TURN_GAP, type TurnRow } from "../src/transcript/projection";
 
 function scrollEvent(y: number, contentHeight: number, viewportHeight = 600): ScrollEvent {
@@ -597,4 +597,39 @@ test("jumpToEnd settles to true bottom when virtualized cells expand contentHeig
   h.flushFrame();
   expect(h.calls).toEqual([{ kind: "end", animated: false }]);
   expect(h.ctrl.following()).toBe(true);
+});
+
+test("Latest animates a nearby reply and skips a long flight through unmounted history", () => {
+  expect(canAnimateTranscriptScroll(360, 600)).toBe(true);
+  expect(canAnimateTranscriptScroll(360, 280)).toBe(false);
+  expect(canAnimateTranscriptScroll(6400, 600)).toBe(false);
+  expect(canAnimateTranscriptScroll(360, 0)).toBe(false);
+
+  const h = createHarness();
+  h.ctrl.handleWheel(wheelEvent(-6400));
+  h.ctrl.handleScroll(scrollEvent(5600, 12600, 600));
+  h.ctrl.jumpToEnd({ animated: true });
+  expect(h.calls[0]).toEqual({ kind: "end", animated: false });
+  expect(h.ctrl.following()).toBe(true);
+
+  // Real wheel input always wins, including the pending first frame after a long jump.
+  h.ctrl.handleWheel(wheelEvent(-10));
+  h.calls.length = 0;
+  h.flushFrame();
+  expect(h.ctrl.following()).toBe(false);
+  expect(h.calls.length).toBe(0);
+  h.ctrl.dispose();
+});
+
+test("revealing folded steps keeps nearby motion and skips movement over a whole viewport", () => {
+  const h = createHarness();
+  h.ctrl.handleScroll(scrollEvent(200, 2600, 600));
+  h.ctrl.revealPoints(120);
+  h.ctrl.revealPoints(600);
+  expect(h.calls).toEqual([
+    { kind: "offset", offset: 320, animated: true },
+    { kind: "offset", offset: 800, animated: false },
+  ]);
+  expect(h.ctrl.following()).toBe(false);
+  h.ctrl.dispose();
 });

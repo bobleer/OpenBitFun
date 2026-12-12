@@ -341,7 +341,7 @@ export function ModalDialog(props: ModalDialogProps) {
     <If when={sheet.present()}>
       <Dialog
         open={sheet.present()}
-        animation="fade"
+        animation="none"
         autoFocus={!props.compact}
         accessibilityLabel={props.accessibilityLabel ?? props.title ?? "Dialog"}
         // A transparent view handles outside presses separately from Escape, back and swipe.
@@ -379,6 +379,7 @@ export function ModalDialog(props: ModalDialogProps) {
             right: 0,
             bottom: 0,
             pointerEvents: props.open ? "auto" : "none",
+            opacity: props.backdrop === "frosted" ? sheet.backdropOpacity : undefined,
             backgroundColor: props.backdrop === "frosted" ? token("color.overlay.scrim") : undefined,
             backdropFilter: props.backdrop === "frosted"
               ? token("effect.blur.medium") : undefined,

@@ -123,6 +123,8 @@ test("memory keeps three sections and reveals processing fields only when expand
 
   await app.press("id:memory-advanced-toggle");
   await app.waitFor("memory-idle-hours");
+  const firstAdvanced = app.layout("memory-idle-hours")!;
+  expect(firstAdvanced.y + firstAdvanced.height).toBeLessThanOrEqual(DESKTOP.height);
   expect(app.shows("memory-consolidation-batch")).toBe(true);
   expect(app.shows("memory-max-unused-days")).toBe(true);
   await app.press("id:memory-advanced-toggle");

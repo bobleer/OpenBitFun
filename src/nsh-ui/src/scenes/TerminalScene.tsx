@@ -275,6 +275,7 @@ function TabChip(props: {
             <OverflowText behavior="fade" overflowStyle="ellipsis-middle" title=""
               style={{ maxWidth: props.compact ? 112 : 168 }}
               textStyle={{
+                userSelect: "none",
                 color: props.active ? palette().text : palette().textSecondary,
                 fontSize: textSize(12),
                 lineHeight: textLineHeight(12, 16 / 12),
@@ -307,6 +308,7 @@ function TabChip(props: {
           >
             <Text
               style={{
+                userSelect: "none",
                 color: palette().textMuted,
                 fontSize: textSize(11),
                 lineHeight: textLineHeight(11, 14 / 11),
@@ -319,6 +321,7 @@ function TabChip(props: {
         <If when={statusLabel()}>
           <Text
             style={{
+              userSelect: "none",
               color: stateColor(terminalMarkState(props.status)),
               fontSize: textSize(11),
               lineHeight: textLineHeight(11, 14 / 11),

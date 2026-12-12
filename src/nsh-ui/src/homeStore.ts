@@ -62,6 +62,7 @@ export interface UsageTrendPointView {
 }
 
 export interface HomeUsageSummary {
+  days: number | null;
   totalTokens: number;
   totalRequests: number;
   inputTokens: number;
@@ -665,6 +666,7 @@ export async function loadAccountActivity(force = false, target?: string): Promi
   const usage = section("usage");
   if (usage.ready) {
     usageSummary.set({
+      days: readNumber(usage.value, ["days"]),
       totalTokens: readNumber(usage.value, ["totalTokens"]) ?? 0,
       totalRequests: readNumber(usage.value, ["totalRequests"]) ?? 0,
       inputTokens: readNumber(usage.value, ["inputTokens"]) ?? 0,

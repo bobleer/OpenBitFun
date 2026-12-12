@@ -159,7 +159,17 @@ test("MCP page and editor share the small action button height", async () => {
   expect(app.layout("mcp-draft-cancel")?.height).toBe(height);
   expect(app.layout("mcp-draft-save")?.height).toBe(height);
 
+  await app.press("mcp-draft-advanced");
+  await app.waitFor("mcp-draft-startup");
+  await app.clear("mcp-draft-startup");
+  await app.type("mcp-draft-startup", "42");
+  await app.press("mcp-draft-advanced");
+  await app.waitFor("mcp-draft-startup", { state: "gone" });
+  await app.press("mcp-draft-advanced");
+  await app.waitFor("mcp-draft-startup");
+  expect(app.value("mcp-draft-startup")).toBe("42");
   await app.press("mcp-draft-cancel");
+  await app.press("settings-unsaved-discard");
   await app.waitFor("mcp-draft-modal", { state: "gone" });
 });
 
@@ -434,6 +444,11 @@ test("model pools show the selected device and retry a member on its owning devi
   await app.press("pool-add-members");
   await app.waitFor("pool-toggle-model-1");
   expect(app.shows("pool-toggle-old-model")).toBe(false);
+  await app.type("pool-member-search", "missing-name");
+  expect(app.shows("pool-toggle-model-1")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.waitFor("pool-toggle-model-1");
+  expect(app.value("pool-member-search")).toBe("");
   await app.press("pool-member-picker-done");
   await app.waitFor("Cooling down");
   await app.press("pool-member-actions-model-1");

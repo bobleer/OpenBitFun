@@ -127,14 +127,14 @@ import {
   type TranscriptScrollSnapshot,
 } from "../transcriptScroll";
 import {
-  findTranscriptMatches,
+  createTranscriptSearch,
   formatSearchKey,
   highlightDocument,
   parseSearchKey,
   searchHitColor,
   searchNeedle,
   searchRegExp,
-  type TranscriptSearchMatch,
+  transcriptMatchAt,
 } from "../transcriptSearch";
 import { isRemoteWorkspace } from "../shared/workspaceUtils";
 import {
@@ -1123,13 +1123,13 @@ function TranscriptSearchBar() {
           alignSelf: "center",
           flexDirection: "row",
           alignItems: "center",
-          gap: space.sm,
+          gap: compactLayout() ? space.xs : space.sm,
         }}
       >
         <InputBox
           value={transcriptSearchQuery()}
           placeholder={tr("sessions.findInConversation")}
-          leadingIcon="search"
+          leadingIcon={compactLayout() ? undefined : "search"}
           size="sm"
           autoFocus={true}
           inputRef={node => transcriptSearchInputRef.set(node ?? null)}
@@ -1149,7 +1149,9 @@ function TranscriptSearchBar() {
             if (!composing()) stepSearchMatch(1);
           }}
           trailing={
-            appliedTranscriptSearch().trim().length > 0 ? (
+            // The adjacent position already includes the total. A second
+            // counter can squeeze the editable field to zero on phones.
+            appliedTranscriptSearch().trim().length > 0 && (!compactLayout() || transcriptMatchCount() === 0) ? (
               <Text
                 style={{
                   flexShrink: 0,
@@ -1216,7 +1218,7 @@ const SEARCH_SETTLE_MS = 120;
 
 function setTranscriptSearch(value: string): void {
   transcriptSearchQuery.set(value);
-  if (searchApplyTimer) clearTimeout(searchApplyTimer);
+  if (searchApplyTimer !== null) clearTimeout(searchApplyTimer);
   searchApplyTimer = null;
   if (!value.trim()) {
     appliedTranscriptSearch.set("");
@@ -1225,12 +1227,15 @@ function setTranscriptSearch(value: string): void {
   }
   // The first match is revealed once its query applies, never against the
   // matches of the text typed before.
-  searchApplyTimer = setTimeout(() => {
-    searchApplyTimer = null;
-    appliedTranscriptSearch.set(transcriptSearchQuery());
-    searchMatchIndex.set(0);
-    revealSearchMatch();
-  }, SEARCH_SETTLE_MS);
+  searchApplyTimer = setTimeout(() => applyTranscriptSearch(1), SEARCH_SETTLE_MS);
+}
+
+function applyTranscriptSearch(direction: -1 | 1): void {
+  if (searchApplyTimer !== null) clearTimeout(searchApplyTimer);
+  searchApplyTimer = null;
+  appliedTranscriptSearch.set(transcriptSearchQuery());
+  searchMatchIndex.set(direction === 1 ? 0 : Math.max(0, transcriptMatchCount() - 1));
+  revealSearchMatch();
 }
 
 /**
@@ -1247,34 +1252,26 @@ function transcriptRowSearchText(row: TranscriptBlockRow): string {
   return "";
 }
 
-/** Every occurrence of the applied query in the primary transcript, in reading order. */
-const transcriptMatches = computed(() => {
+/** Avoid subscribing to transcript changes while the search is empty. */
+const transcriptSearcher = computed(() => {
   const needle = searchNeedle(appliedTranscriptSearch());
-  if (!needle) return [] as TranscriptSearchMatch[];
-  return findTranscriptMatches(primaryTranscriptBlocks().rows, needle, transcriptRowSearchText);
+  return needle ? createTranscriptSearch(needle, transcriptRowSearchText) : null;
 });
-const transcriptMatchCount = computed(() => transcriptMatches().length);
+const transcriptMatches = computed(() => transcriptSearcher()?.(primaryTranscriptBlocks().rows));
+const transcriptMatchCount = computed(() => transcriptMatches()?.length ?? 0);
 const searchMatchIndex = signal(0);
 const activeSearchMatch = computed(() => {
   const matches = transcriptMatches();
-  return matches.length ? matches[Math.min(searchMatchIndex(), matches.length - 1)]! : null;
+  return matches ? transcriptMatchAt(matches, Math.min(searchMatchIndex(), matches.length - 1)) : null;
 });
-/**
- * Per row with a hit, what its text highlights (`formatSearchKey`): the needle
- * and the active match's ordinal in the row (-1 when it is in another row).
- */
-const transcriptSearchRowKeys = computed(() => {
-  const keys = new Map<string, string>();
+
+/** Only mounted cells ask for a key. Non-matching rows need no subscription to navigation. */
+function transcriptSearchRowKey(rowKey: string): string {
   const matches = transcriptMatches();
-  if (!matches.length) return keys;
-  const needle = searchNeedle(appliedTranscriptSearch());
+  if (!matches?.rowKeys.has(rowKey)) return "";
   const active = activeSearchMatch();
-  for (const match of matches) {
-    if (!keys.has(match.rowKey)) keys.set(match.rowKey, formatSearchKey({ needle, active: -1 }));
-  }
-  if (active) keys.set(active.rowKey, formatSearchKey({ needle, active: active.ordinal }));
-  return keys;
-});
+  return formatSearchKey({ needle: matches.needle, active: active?.rowKey === rowKey ? active.ordinal : -1 });
+}
 
 const activeRailTurnKey = signal("");
 const hoveredPrimaryTurnKey = signal("");
@@ -1303,7 +1300,7 @@ let primaryViewableCount = 0;
  * blank until it lands; such a jump goes straight to its row instead.
  */
 function isShortHop(target: number, firstViewable: number, viewableCount: number): boolean {
-  if (firstViewable < 0 || viewableCount <= 0) return false;
+  if (firstViewable < 0 || viewableCount <= 0 || motionReduced()) return false;
   return Math.abs(target - firstViewable) <= Math.max(6, viewableCount);
 }
 
@@ -1354,6 +1351,11 @@ function revealSearchMatch(): void {
 
 /** Steps to the previous (-1) or next (1) occurrence, wrapping at the ends. */
 function stepSearchMatch(direction: -1 | 1): void {
+  // A quick Return (or Shift+Return) belongs to the new query, not the old list.
+  if (searchApplyTimer !== null) {
+    applyTranscriptSearch(direction);
+    return;
+  }
   const total = transcriptMatchCount();
   if (!total) return;
   searchMatchIndex.set((Math.min(searchMatchIndex(), total - 1) + direction + total) % total);
@@ -2522,7 +2524,7 @@ function UserBubble(props: {
   referenceDraft?: SessionReferenceDraft;
   pane?: 0 | 1;
   isScrolling?: () => boolean;
-  /** Find-in-conversation highlight (`transcriptSearchRowKeys`), "" for none. */
+  /** Find-in-conversation highlight (`transcriptSearchRowKey`), "" for none. */
   searchKey?: string;
 }) {
   const selection = useTranscriptSelectionSource(() => props.partKey);
@@ -4523,7 +4525,7 @@ function markRecentlySettledTurn(turnId: string): void {
 function TranscriptTextRow(props: {
   row: () => Extract<TranscriptBlockRow, { kind: "text" }>;
   pane: 0 | 1;
-  /** Find-in-conversation highlight (`transcriptSearchRowKeys`), "" for none. */
+  /** Find-in-conversation highlight (`transcriptSearchRowKey`), "" for none. */
   searchKey?: string;
 }) {
   const resolvedText = computed(() => {
@@ -4610,7 +4612,7 @@ function TranscriptBlockCell(props: {
     const r = props.row();
     return r.kind === "footer" ? r : null;
   };
-  const searchKey = computed(() => (isSecondary ? "" : transcriptSearchRowKeys().get(props.row().key) ?? ""));
+  const searchKey = computed(() => (isSecondary ? "" : transcriptSearchRowKey(props.row().key)));
   const initialRow = untracked(props.row);
   const settleEnter =
     !isHeadlessMotionSync() &&
@@ -10016,7 +10018,17 @@ function MentionHitRow(props: {
 function MentionPopoverSurface(props: { placement: Placement }) {
   // Inline completions use the shared opacity fade without moving away from the caret.
   const open = usePopupOpen();
-  const inline = computed<boolean>(previous => open() ? mentionInline() : previous ?? false);
+  // Closing clears the store immediately. Keep the outgoing result view
+  // intact until its fade ends, instead of flashing the narrower source menu.
+  function whileOpen<T>(read: () => T) {
+    return computed<T>(previous => open() || previous === undefined ? read() : previous);
+  }
+  const inline = whileOpen(mentionInline);
+  const source = whileOpen(mentionResultSource);
+  const query = whileOpen(mentionQuery);
+  const directory = whileOpen(mentionBrowseDir);
+  const breadcrumbs = whileOpen(mentionBrowseBreadcrumbs);
+  const loading = whileOpen(mentionLoading);
   const queryFocused = signal(false);
   const queryComposing = signal(false);
   let motion: { style: ViewStyle } | null = null;
@@ -10025,10 +10037,9 @@ function MentionPopoverSurface(props: { placement: Placement }) {
   } else {
     motion = usePopoverMotion(() => props.placement, "start", closeMentionPopover);
   }
-  const source = () => mentionResultSource();
   const isDirectoryBrowseSource = () => source() === "files" || source() === "folders";
-  const drilledIn = () => mentionBrowseDir().length > 0 && !mentionQuery().trim();
-  const browsedSource = () => inline() || mentionBrowseDir()
+  const drilledIn = () => directory().length > 0 && !query().trim();
+  const browsedSource = () => inline() || directory()
     ? undefined : mentionSourceRows.find(row => row.id === source());
   const hitSections = computed(() => {
     const hits = mentionHits();
@@ -10079,8 +10090,8 @@ function MentionPopoverSurface(props: { placement: Placement }) {
   effect(() => {
     if (!queryActive() || queryComposing()) return;
     if (hasOptions()) cleanup(keymap.bind("tab", confirmHighlighted, { when: "always", overFocused: true }));
-    if (mentionQuery()) return;
-    if (mentionBrowseDir() || source() !== "sources") {
+    if (query()) return;
+    if (directory() || source() !== "sources") {
       cleanup(keymap.bind("left", () => handleMentionKeyNavigation("ArrowLeft"), { when: "always", overFocused: true }));
     }
     if (source() !== "sources" && mentionHits()[mentionHitIndex()]?.directory) {
@@ -10092,13 +10103,21 @@ function MentionPopoverSurface(props: { placement: Placement }) {
     const avail = Math.max(240, windowSize().width - 32);
     return Math.min(cap, avail);
   };
+  // Detached search replaces the whole source list with loading, results
+  // or an empty state. Keep the field anchored above the composer as it does.
+  const filtering = () => !inline() && Boolean(query().trim());
+  const browseHeight = signal(0);
   return (
     <View
       testID="mention-popover-surface"
+      onLayout={event => {
+        if (!inline() && !filtering()) browseHeight.set(event.bounds.size.height);
+      }}
       style={[
         overlayPopoverStyle(464),
         {
           width: sheetWidth(),
+          minHeight: filtering() ? Math.min(browseHeight(), Math.max(0, windowSize().height - 16)) : 0,
           gap: space.xs,
           padding: space.sm,
           transformOrigin: popoverOrigin(props.placement, "start"),
@@ -10108,7 +10127,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
     >
       <If when={!inline()}>
         <InputBox
-          value={mentionQuery()}
+          value={query()}
           autoFocus={true}
           size="sm"
           leadingIcon="search"
@@ -10268,9 +10287,9 @@ function MentionPopoverSurface(props: { placement: Placement }) {
                 {rootLabel()}
               </Text>
             </View>
-            <Each of={mentionBrowseBreadcrumbs()} key={crumb => crumb.path}>
+            <Each of={breadcrumbs()} key={crumb => crumb.path}>
               {(crumb, index) => {
-                const isLast = () => index() === mentionBrowseBreadcrumbs().length - 1;
+                const isLast = () => index() === breadcrumbs().length - 1;
                 return (
                   <View style={{ flexDirection: "row", alignItems: "center", gap: space.hair, flexShrink: 0 }}>
                     <Text style={{ color: palette().textMuted, opacity: 0.45, fontSize: textSize(11), lineHeight: textLineHeight(11, 1.2) }}>
@@ -10342,7 +10361,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
           </View>
         </View>
       </If>
-      <If when={mentionLoading()}>
+      <If when={loading()}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.sm + 2 }}>
           <BrandSpinner size={12} color={palette().accent} variant="matrix" />
           <Text
@@ -10367,10 +10386,10 @@ function MentionPopoverSurface(props: { placement: Placement }) {
       </If>
       <If
         when={
-          !mentionLoading() &&
+          !loading() &&
           !mentionNotice() &&
           mentionSearched() &&
-          mentionQuery().trim().length > 0 &&
+          query().trim().length > 0 &&
           mentionHits().length === 0
         }
       >
@@ -10385,15 +10404,15 @@ function MentionPopoverSurface(props: { placement: Placement }) {
             {tr(isDirectoryBrowseSource() ? "sessions.mentionNoMatch"
               : source() === "sessions" ? "sessions.mentionSessionsNoMatch"
               : "sessions.mentionReferencesNoMatch",
-            { query: mentionQuery().trim() })}
+            { query: query().trim() })}
         </Text>
       </If>
       <If
         when={
-          !mentionLoading() &&
+          !loading() &&
           !mentionNotice() &&
           source() !== "sources" &&
-          !mentionQuery().trim() &&
+          !query().trim() &&
           mentionHits().length === 0
         }
       >
@@ -10460,7 +10479,7 @@ function MentionPopoverSurface(props: { placement: Placement }) {
               lineHeight: textLineHeight(11, 1.3),
             }}
           >
-            {tr((drilledIn() || ((source() === "all" || isDirectoryBrowseSource()) && !mentionQuery().trim()))
+            {tr((drilledIn() || ((source() === "all" || isDirectoryBrowseSource()) && !query().trim()))
               ? "sessions.mentionFooterBrowseHint"
               : "sessions.mentionFooterHint")}
           </Text>
@@ -11986,6 +12005,7 @@ function ModelPickerSurface(props: {
         else={
           <ModelPickerList
             groups={visible()}
+            filtering={Boolean(search().trim())}
             showDeviceHeaders={showDeviceHeaders()}
             submenuPlacement={submenuPlacement()}
             onToggleDevice={toggleDevice}
@@ -12137,6 +12157,7 @@ function deviceModelsNote(device: FleetModelsDevice): string {
 
 /** Preserves the catalog's order and simplified multi-device headings (hidden when single local device). */
 function ModelPickerList(props: {
+  filtering: boolean;
   groups: (ModelPickerGroup & { collapsible: boolean; expanded: boolean })[];
   showDeviceHeaders: boolean;
   submenuPlacement: Placement;
@@ -12146,10 +12167,17 @@ function ModelPickerList(props: {
   rowRefs: Map<string, ViewRef>;
 }) {
   const hasVisibleGroups = () => props.groups.some(group => group.rows.length > 0 || Boolean(group.device));
+  // The picker opens above the composer. Shrinking its list while typing
+  // moves the search field out from under the pointer.
+  const unfilteredHeight = signal(0);
+  const maxHeight = () => compactLayout() ? 228 : 340;
   return (
     <Scroll
       smoothWheel
-      style={{ maxHeight: compactLayout() ? 228 : 340, minHeight: 0 }}
+      onLayout={event => {
+        if (!props.filtering) unfilteredHeight.set(event.bounds.size.height);
+      }}
+      style={{ maxHeight: maxHeight(), minHeight: props.filtering ? Math.min(unfilteredHeight(), maxHeight()) : 0 }}
       scrollbar={true}
     >
       <View style={{ padding: MODEL_PICKER_INSET, gap: space.hair }}>

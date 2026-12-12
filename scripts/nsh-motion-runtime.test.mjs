@@ -112,3 +112,51 @@ test('packaged NSH can generate turn ids on both HTTP LAN and secure origins', t
     }
   }
 });
+
+test('NSH web paints native input text only once and leaves ordinary text runs intact', async t => {
+  const nsh = findMatchingNsh();
+  const runtime = nsh && (process.env.NSH_RUNTIME || path.resolve(path.dirname(realpathSync(nsh.binary)), '../runtime'));
+  if (!runtime || !existsSync(path.join(runtime, 'web', 'nsh.js'))) {
+    return t.skip('NSH web component is not installed');
+  }
+  const { JSDOM } = await import('jsdom');
+  const { window } = new JSDOM();
+  t.after(() => window.close());
+  const { document, navigator } = window;
+  for (const development of [true, false]) {
+    const staged = webRuntimeEnv(process.env, development).NSH_RUNTIME;
+    const source = readFileSync(path.join(staged, 'web', 'nsh.js'), 'utf8');
+    // Exercise the staged mount operations without a WebAssembly engine or a graphics context.
+    const prototype = runInNewContext(source.replace(/^export /gm, '').replaceAll('import.meta.url', '""') +
+      '\nPlayer.prototype', { document, navigator, window, TextEncoder, TextDecoder });
+    for (const config of [{}, { multiline: true }, { secure: true }]) {
+      for (const textFirst of [true, false]) {
+        const el = document.createElement('div');
+        el._animation = {};
+        el._props = { label: 'Field' };
+        const player = Object.assign(Object.create(prototype), {
+          view: () => el, styleClass: () => '', placeRun() {}, contentChanged() {}, wireInput() {},
+          fieldStop() {}, inputScrolled() {}, linkStops() {}, linkRing() {},
+        });
+        const paint = text => player.op_t(['t', 1, 0, 0, 0, 0, [[0, 0, text, 0, 0]], []]);
+        const placeholder = 'Example';
+        if (textFirst) {
+          paint(placeholder);
+          assert.equal(el.querySelector('.nsh-run').textContent, placeholder);
+        }
+        player.op_in(['in', 1, { ...config, placeholder, editable: true }]);
+        const field = el.querySelector(config.multiline ? 'textarea' : 'input');
+        assert.equal(field.placeholder, placeholder);
+        assert.equal(field.getAttribute('aria-label'), 'Field');
+        if (config.secure) assert.equal(field.type, 'password');
+        assert.equal(el.querySelector('.nsh-run'), null);
+        const text = config.multiline ? 'Line 1\n\u4e2d\u6587' : 'Sample \u4e2d\u6587';
+        player.op_iv(['iv', 1, text, 0]);
+        paint(text);
+        assert.equal(field.value, text);
+        assert.equal(el.textContent, '');
+        assert.equal(field.getAttribute('aria-label'), 'Field');
+      }
+    }
+  }
+});

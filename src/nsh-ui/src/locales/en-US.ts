@@ -5104,6 +5104,7 @@ export const enUSMessages = {
   "spaces.p4.opening": "Opening {{space}}…",
   "spaces.p4.released": "{{space}} moved to its own window.",
   "spaces.p4.replaced": "{{space}} was opened on another screen.",
+  "spaces.p4.profileBusy": "Another OpenBitFun instance is running MiniApps for this profile. Open the Space there, or quit that instance and restart this one.",
   "spaces.p4.failed": "This Space couldn't open: {{error}}",
   "spaces.p4.tryAgain": "Try again",
   "spaces.p4.openHere": "Open here",

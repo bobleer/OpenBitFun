@@ -873,6 +873,12 @@ export function SkillsScene(props: { embedded?: boolean }) {
 
   const groupsActive = () => skillsTab() === "groups";
   const marketActive = () => skillsTab() === "marketplace";
+  const installedActive = () => skillsTab() === "installed";
+  // Keep the expensive row controls only after the first visit, within this device and workspace.
+  const installedContext = signal<string | null>(null);
+  effect(() => {
+    if (installedActive()) installedContext.set(skillsCatalogContextKey());
+  });
 
   effect(() => {
     const key = skillsCatalogContextKey();
@@ -1113,8 +1119,9 @@ export function SkillsScene(props: { embedded?: boolean }) {
             <SkillGroupsView search={groupSearch()} />
           </If>
 
-          <If when={skillsTab() === "installed"}>
-            <View style={{ gap: space.xxl }}>
+          <If when={installedContext() === skillsCatalogContextKey()}>
+            <View accessibilityElementsHidden={!installedActive()}
+              style={{ display: installedActive() ? "flex" : "none", gap: space.xxl }}>
               <If when={skillsError() ?? ""}>
                 {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
               </If>

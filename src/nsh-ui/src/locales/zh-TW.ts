@@ -5103,6 +5103,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "spaces.p4.opening": "正在開啟 {{space}}…",
   "spaces.p4.released": "{{space}} 已移到獨立視窗。",
   "spaces.p4.replaced": "{{space}} 已在另一個螢幕上開啟。",
+  "spaces.p4.profileBusy": "另一個 OpenBitFun 執行個體正在執行此設定檔的小應用程式。請在那裡開啟空間，或結束該執行個體後重新啟動目前的執行個體。",
   "spaces.p4.failed": "無法開啟此空間：{{error}}",
   "spaces.p4.tryAgain": "重試",
   "spaces.p4.openHere": "在這裡開啟",
