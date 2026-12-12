@@ -456,7 +456,7 @@ test("snapshot storage cleans only confirmed preview revisions and refreshes act
     if (action === "inspect_snapshot_storage") {
       const candidates = cleaned ? [] : [{ ...candidate, revision: request.period }];
       return { ok: true, value: { totalBytes: cleaned ? 3072 : 4096, unidentifiedBytes: 128,
-        scanErrors: ["Read error"], workspaces: [{ ...workspace, candidates },
+        scanErrors: ["Read error"], workspaces: [{ ...workspace, candidates, estimatedBytes: cleaned ? 0 : 1024 },
           { ...workspace, workspaceId: "w2", name: "Other project", location: "/other" }] } };
     }
     if (action === "clean_snapshot_storage") {
@@ -471,13 +471,28 @@ test("snapshot storage cleans only confirmed preview revisions and refreshes act
   await app.press("nav-settings-page-storage");
   await app.waitFor("Unidentified workspace");
   expect(wire.invokes).toContainEqual({ command: "inspect_snapshot_storage", args: { request: { period: "thirtyDays" } } });
+  await app.waitFor("50%");
+  expect(app.texts().filter(text => text === "Project")).toHaveLength(1);
   await app.press("snapshot-storage-workspace");
   await app.press("snapshot-scope-w1");
+  await app.waitFor("25%");
+  expect(app.shows("Other project")).toBe(true);
+  await app.press("snapshot-candidates-w2");
+  await app.waitFor("This workspace is outside the cleanup scope.");
+  expect(app.shows("Deleted chat")).toBe(false);
   await app.press("snapshot-storage-period");
   await app.press("Inactive for over 7 days");
   await app.press("snapshot-candidates-w1");
   await app.waitFor("Deleted chat");
   await app.waitFor("Session removed");
+  await app.setViewport(390, 844);
+  await app.waitFor("Sessions: 1 · Save 1.0 KB");
+  await app.waitFor("Shared or unassigned · 256 B");
+  const scope = app.layout("snapshot-storage-workspace")!;
+  const period = app.layout("snapshot-storage-period")!;
+  expect(period.y).toBeGreaterThanOrEqual(scope.y + scope.height);
+  expect(period.x + period.width).toBeLessThanOrEqual(390);
+  await app.setViewport(DESKTOP.width, DESKTOP.height);
   await app.press("snapshot-storage-clean");
   await app.waitFor("Permanently delete these file snapshots?");
   await app.press("Cancel");
@@ -491,6 +506,15 @@ test("snapshot storage cleans only confirmed preview revisions and refreshes act
     args: { request: { workspaceId: "w1", period: "sevenDays", candidates: [{ ...candidate, revision: "sevenDays" }] } },
   }]);
   await app.waitFor("Freed 1.0 KB. Sessions cleaned: 1. Skipped: 0.");
+  expect(app.enabled("snapshot-storage-clean")).toBe(false);
+  await app.press("snapshot-storage-workspace");
+  await app.press("snapshot-scope-w2");
+  await app.waitFor("33%");
+  expect(app.enabled("snapshot-storage-clean")).toBe(true);
+  await app.press("snapshot-storage-clean");
+  await app.press("snapshot-storage-confirm");
+  expect(wire.invokes.filter(call => call.command === "clean_snapshot_storage").map(call =>
+    (call.args.request as { workspaceId: string }).workspaceId)).toEqual(["w1", "w2"]);
 });
 
 test("macOS Dock reopen restores a closed main window and focuses compact chat when compact mode is active", async () => {

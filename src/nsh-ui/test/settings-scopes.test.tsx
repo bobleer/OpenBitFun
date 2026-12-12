@@ -1203,7 +1203,7 @@ test("a peer device advertising snapshot_storage_v1 inspects and cleans its own 
                 estimatedBytes: cleaned ? 0 : 12_582_912,
                 skippedSessions: 0,
                 candidates: cleaned ? [] : [
-                  { sessionId: "sess-old", name: "Old deploy", activeAt: 1700000000000, revision: "rev-1" },
+                  { sessionId: "sess-old", name: "Old deploy", activeAt: new Date(2023, 10, 14, 12).getTime(), revision: "rev-1" },
                 ],
                 warning: null,
                 unverifiedReferences: false,
@@ -1225,7 +1225,11 @@ test("a peer device advertising snapshot_storage_v1 inspects and cleans its own 
   await app.press("settings-scope-chip");
   await app.press("settings-scope-device-dev-b");
   await app.press("nav-settings-page-storage");
+  await app.waitFor("File snapshots");
   await app.waitFor("snapshot-storage-clean");
+  await app.press("snapshot-candidates-workspace-2");
+  await app.waitFor("Old deploy");
+  await app.waitFor("text:Nov 14, 2023");
   expect(app.enabled("snapshot-storage-clean")).toBe(true);
   expect(host.fleetCalls.some(call => call.command === "inspect_snapshot_storage" && call.target === "dev-b")).toBe(true);
   expect(backend.actions()).not.toContain("inspect_snapshot_storage");

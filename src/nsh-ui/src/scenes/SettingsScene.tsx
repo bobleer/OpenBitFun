@@ -41,6 +41,7 @@ import { isCommandUnavailable } from "../hostCommands";
 import { isDeviceOnThisMachine, isRemotePeerContext } from "../shared/deviceScope";
 import { isRemoteWorkspace } from "../shared/workspaceUtils";
 import { errorMessageOf } from "../shared/errorUtils";
+import { SnapshotColumns, SnapshotMetrics, SnapshotWorkspaceRow, UnidentifiedSnapshots } from "./SnapshotStorageView";
 import { ImageGenerationSettings } from "./ImageGenerationSettings";
 import {
   fetchUsageActivity,
@@ -196,7 +197,6 @@ import {
 } from "../fontPreferenceStore";
 import {
   formatBytes,
-  formatDate,
   formatBucket,
   formatCount,
   formatPercent,
@@ -8210,7 +8210,7 @@ function SnapshotStorageSection() {
   const confirming = signal(false);
   const error = signal("");
   const outcome = signal<{ message: string; warning: boolean } | null>(null);
-  const expanded = signal<string[]>([]);
+  const compact = ConfigFormCompactContext();
   let mounted = true;
   let scanTicket = 0;
   cleanup(() => { mounted = false; scanTicket += 1; });
@@ -8220,12 +8220,14 @@ function SnapshotStorageSection() {
     return fleetActive() && target ? { target } : undefined;
   };
   const busy = () => scanning() || cleaning() || confirming();
-  const rows = () => (data()?.workspaces ?? []).filter(row => !workspace() || row.workspaceId === workspace());
-  const count = () => rows().reduce((sum, row) => sum + row.candidates.length, 0);
-  const excluded = () => rows().reduce((sum, row) => sum + row.skippedSessions, 0);
+  const included = (id: string) => !workspace() || id === workspace();
+  const rows = computed(() => (data()?.workspaces ?? []).filter(row => included(row.workspaceId)));
+  const estimate = computed(() => rows().reduce((sum, row) => sum + row.estimatedBytes, 0));
+  const count = computed(() => rows().reduce((sum, row) => sum + row.candidates.length, 0));
+  const excluded = computed(() => rows().reduce((sum, row) => sum + row.skippedSessions, 0));
   const preview = () => tr("storage.preview", {
     sessions: formatCount(count()),
-    size: formatBytes(rows().reduce((sum, row) => sum + row.estimatedBytes, 0)),
+    size: formatBytes(estimate()),
   });
   const describeError = (cause: unknown, command: string) => isCommandUnavailable(cause, command)
     ? tr("storage.hostUnsupported") : localizeHostError(errorMessageOf(cause));
@@ -8258,7 +8260,7 @@ function SnapshotStorageSection() {
       data.set(null);
       error.set("");
       outcome.set(null);
-      expanded.set([]);
+      cleaning.set(false);
       confirming.set(false);
       void scan();
     });
@@ -8292,91 +8294,93 @@ function SnapshotStorageSection() {
     if (!mounted || ticket !== scanTicket) return;
     const summary = tr("storage.result", { sessions: formatCount(removed), skipped: formatCount(skipped), size: formatBytes(freed) });
     outcome.set({ message: [summary, ...errors].join("\n"), warning: skipped > 0 || errors.length > 0 });
+    // scan takes a new ticket and owns the busy state during the refresh.
+    cleaning.set(false);
     await scan();
-    if (mounted && ticket === scanTicket) cleaning.set(false);
   }
 
   return (
-    <View style={{ gap: layout.sectionGap }}>
-      <SettingsGroup id="snapshot-usage" title={tr("storage.snapshots")} description={tr("storage.device")}
-        extra={<IconButton icon="refresh" size="xs" tooltip={tr("storage.refresh")} disabled={busy()}
-          accessibilityLabel="snapshot-storage-refresh" onPress={() => void scan()} />}>
-        <If when={scanning()}><SettingsRow first label={tr("storage.scanning")} /></If>
-        <If when={error()}>{msg => <FloatingNotice tone="danger" message={msg()} />}</If>
-        <If when={data()}>{overview => <>
-          <SettingsRow first label={tr("storage.total")}>
-            <Text style={textStyle("sectionTitle")}>{formatBytes(overview().totalBytes)}</Text>
-          </SettingsRow>
-          <If when={overview().scanErrors.length > 0}>
-            <InlineBanner tone="warning" message={[tr("storage.incomplete"), ...overview().scanErrors].join("\n")} />
-          </If>
-          <Each of={overview().workspaces} key={row => row.workspaceId}>{row =>
-            <SettingsRow label={row().name} description={row().location}>
-              <View style={{ alignItems: "flex-end", gap: space.xs }}>
-                <Text style={textStyle("label")}>{formatBytes(row().bytes)}</Text>
-                <Text style={textStyle("caption")}>{tr("storage.sharedColumn")} · {row().warning ? "—" : formatBytes(row().sharedBytes)}</Text>
+    <View style={{ gap: space.xxl }}>
+      <View style={{ gap: space.md }}>
+        <View style={{ gap: space.xs }}>
+          <ConfigSectionHeader title={tr("storage.snapshots")} extra={
+            <IconButton icon="refresh" size="sm" tooltip={tr("storage.refresh")} disabled={busy()} loading={scanning()}
+              accessibilityLabel="snapshot-storage-refresh" onPress={() => void scan()} />
+          } />
+          <Text style={textStyle("label", { color: palette().textSecondary })}>{tr("storage.device")}</Text>
+        </View>
+        <If when={scanning() && !data()}><Text style={textStyle("caption")}>{tr("storage.scanning")}</Text></If>
+        <If when={error()}>{msg => <InlineBanner tone="danger" message={msg()} />}</If>
+        <If when={data()}>{overview =>
+          <SettingsGroup id="snapshot-cleanup" title={tr("storage.cleanup")} hideTitle>
+            <View style={{ padding: compact() ? space.lg : space.xl, gap: space.lg }}>
+              <View style={{ flexDirection: compact() ? "column" : "row", gap: space.lg,
+                alignItems: compact() ? "stretch" : "center" }}>
+                <View style={{ flex: compact() ? undefined : 1, minWidth: 0 }}>
+                  <SnapshotMetrics total={overview().totalBytes} estimate={estimate()} scanning={scanning()} />
+                </View>
+                <View style={{ flexDirection: compact() ? "row" : "column", gap: space.xs, alignItems: "center",
+                  justifyContent: "space-between", flexWrap: "wrap" }}>
+                  <Button label={tr("storage.cleanup")} variant="primary" size="md" loading={cleaning()}
+                    disabled={busy() || !count()} accessibilityLabel="snapshot-storage-clean" onPress={() => confirming.set(true)} />
+                  <If when={!scanning() && count() > 0}>
+                    <Text style={textStyle("caption")}>{tr("storage.sessionCount", { sessions: formatCount(count()) })}</Text>
+                  </If>
+                </View>
               </View>
-            </SettingsRow>
-          }</Each>
-          <If when={overview().unidentifiedBytes > 0}>
-            <SettingsRow label={tr("storage.unidentified")} description={tr("storage.unidentifiedHint")}>
-              <Text style={textStyle("label")}>{formatBytes(overview().unidentifiedBytes)}</Text>
-            </SettingsRow>
-          </If>
-        </>}</If>
-      </SettingsGroup>
-      <If when={data()}>{overview =>
-        <SettingsGroup id="snapshot-cleanup" title={tr("storage.cleanup")}>
-          <SettingsRow first label={tr("storage.scope")}>
-            <SelectDropdown value={workspace()} size="sm" disabled={busy()} accessibilityLabel="snapshot-storage-workspace"
-              options={[{ value: "", label: tr("storage.allWorkspaces") }, ...overview().workspaces.map(row => ({
-                value: row.workspaceId, label: row.name, description: row.location, accessibilityLabel: "snapshot-scope-" + row.workspaceId,
-              }))]} onChange={value => { workspace.set(value); outcome.set(null); }} />
-          </SettingsRow>
-          <SettingsRow label={tr("storage.period")}>
-            <SelectDropdown<SnapshotPeriod> value={period()} size="sm" disabled={busy()} accessibilityLabel="snapshot-storage-period"
-              options={[
-                { value: "thirtyDays", label: tr("storage.thirtyDays") },
-                { value: "sevenDays", label: tr("storage.sevenDays") },
-                { value: "all", label: tr("storage.all") },
-              ]} onChange={value => {
-                if (value === period()) return;
-                period.set(value);
-                outcome.set(null);
-                void scan();
-              }} />
-          </SettingsRow>
-          <If when={!scanning()}>
-            <Each of={rows()} key={row => row.workspaceId}>{row => <>
-              <If when={row().warning || row().unverifiedReferences}>
-                <InlineBanner tone="warning" message={row().name + " · " + (row().warning ?? tr("storage.unverified"))} />
+              <View style={{ height: 1, backgroundColor: palette().borderSubtle }} />
+              <View style={{ flexDirection: compact() ? "column" : "row", gap: space.lg }}>
+                <View style={{ flex: compact() ? undefined : 1, minWidth: 0, gap: space.sm }}>
+                  <Text style={textStyle("caption")}>{tr("storage.scope")}</Text>
+                  <SelectDropdown value={workspace()} size="sm" fullWidth disabled={busy()} accessibilityLabel="snapshot-storage-workspace"
+                    searchable={overview().workspaces.length > 8}
+                    options={[{ value: "", label: tr("storage.allWorkspaces") }, ...overview().workspaces.map(row => ({
+                      value: row.workspaceId, label: row.name, description: row.location, accessibilityLabel: "snapshot-scope-" + row.workspaceId,
+                    }))]} onChange={value => { workspace.set(value); outcome.set(null); }} />
+                </View>
+                <View style={{ flex: compact() ? undefined : 1, minWidth: 0, gap: space.sm }}>
+                  <Text style={textStyle("caption")}>{tr("storage.period")}</Text>
+                  <SelectDropdown<SnapshotPeriod> value={period()} size="sm" fullWidth disabled={busy()} accessibilityLabel="snapshot-storage-period"
+                    options={[
+                      { value: "thirtyDays", label: tr("storage.thirtyDays") },
+                      { value: "sevenDays", label: tr("storage.sevenDays") },
+                      { value: "all", label: tr("storage.all") },
+                    ]} onChange={value => {
+                      if (value === period()) return;
+                      period.set(value);
+                      outcome.set(null);
+                      void scan();
+                    }} />
+                </View>
+              </View>
+              <If when={scanning() || !count() || excluded() > 0}>
+                <Text style={textStyle("caption")}>{scanning() ? tr("storage.scanning") : [
+                  count() ? "" : tr("storage.noCandidates"),
+                  excluded() ? tr("storage.skipped", { sessions: formatCount(excluded()) }) : "",
+                ].filter(Boolean).join(" ")}</Text>
               </If>
-              <If when={row().candidates.length > 0}>
-                <SettingsRow label={row().name} description={row().location}>
-                  <Button variant="ghost" size="sm" label={tr("storage.sessionCount", { sessions: formatCount(row().candidates.length) })}
-                    trailingIcon={expanded().includes(row().workspaceId) ? "chevron-up" : "chevron-down"}
-                    accessibilityLabel={"snapshot-candidates-" + row().workspaceId}
-                    onPress={() => expanded.update(ids => ids.includes(row().workspaceId)
-                      ? ids.filter(id => id !== row().workspaceId) : [...ids, row().workspaceId])} />
-                </SettingsRow>
-                <If when={expanded().includes(row().workspaceId)}>
-                  <Each of={row().candidates} key={item => item.sessionId}>{item =>
-                    <SettingsRow label={item().name || item().sessionId}>
-                      <Text style={textStyle("caption")}>{item().removed ? tr("storage.removedSession") :
-                        tr("storage.lastActive") + " · " + formatDate(item().activeAt)}</Text>
-                    </SettingsRow>
-                  }</Each>
-                </If>
-              </If>
-            </>}</Each>
-            <SettingsRow label={count() ? preview() : tr("storage.noCandidates")}
-              description={tr("storage.skipped", { sessions: formatCount(excluded()) })}>
-              <Button label={tr("storage.cleanup")} variant="secondary" size="sm" disabled={busy() || !count()}
-                accessibilityLabel="snapshot-storage-clean" onPress={() => confirming.set(true)} />
-            </SettingsRow>
-          </If>
-        </SettingsGroup>
-      }</If>
+            </View>
+          </SettingsGroup>
+        }</If>
+      </View>
+      <If when={data()}>{overview => <View style={{ gap: space.md }}>
+        <If when={overview().scanErrors.length > 0}>
+          <InlineBanner tone="warning" message={[tr("storage.incomplete"), ...overview().scanErrors].join("\n")} />
+        </If>
+        <If when={overview().workspaces.length || overview().unidentifiedBytes}>
+          <Text role="header" style={{ ...textStyle("body"), fontWeight: "600" }}>{tr("storage.breakdown")}</Text>
+          <SettingsGroup id="snapshot-usage" title={tr("storage.breakdown")} hideTitle>
+            <If when={!compact()}><SnapshotColumns /></If>
+            <Each of={overview().workspaces} key={row => row.workspaceId}>{row =>
+              <SnapshotWorkspaceRow row={row()} total={overview().totalBytes}
+                scanning={scanning()} included={included(row().workspaceId)} />
+            }</Each>
+            <If when={overview().unidentifiedBytes > 0}>
+              <UnidentifiedSnapshots bytes={overview().unidentifiedBytes} total={overview().totalBytes} />
+            </If>
+          </SettingsGroup>
+        </If>
+      </View>}</If>
       <If when={outcome()}>{result => <FloatingNotice tone={result().warning ? "warning" : "success"} message={result().message} />}</If>
       <ModalDialog open={confirming()} title={tr("storage.confirmTitle")} size="sm"
         subtitle={tr("storage.confirm", { preview: preview() })} onClose={() => confirming.set(false)}
@@ -9422,9 +9426,14 @@ function SettingsPageViewport(props: { pageId: SettingsPageId; deviceId: string;
   let viewportHeight = 0;
   let contentHeight = 0;
   const formViewportWidth = signal(0);
-  const compactForm = () => formViewportWidth() > 0
-    ? formViewportWidth() <= SETTINGS_FORM_STACK_WIDTH
-    : settingsCompact();
+  const compactForm = () => {
+    if (!formViewportWidth()) return settingsCompact();
+    // Leave room for the three numeric columns at the user's text scale.
+    if (pageId === "storage") {
+      return Math.min(SETTINGS_CONTENT_MAX, formViewportWidth() - settingsGutter() * 2) <= textSize(SETTINGS_FORM_STACK_WIDTH);
+    }
+    return formViewportWidth() <= SETTINGS_FORM_STACK_WIDTH;
+  };
   let lastRestoration = 0;
   const page = () => settingsPageEntry(pageId);
   const stopRestoring = () => { restoring = false; };
@@ -9456,7 +9465,8 @@ function SettingsPageViewport(props: { pageId: SettingsPageId; deviceId: string;
         userSelect: "text", width: "100%", maxWidth: SETTINGS_CONTENT_MAX + settingsGutter() * 2, minWidth: 0,
         paddingHorizontal: settingsGutter(),
         paddingTop: settingsCompact() ? space.lg : space.xl,
-        paddingBottom: space.x5l, gap: pageId === "mcp" ? space.xl : settingsCompact() ? space.x3l : space.x3l + space.xs,
+        paddingBottom: space.x5l, gap: pageId === "storage" ? (settingsCompact() ? space.xs : space.xl)
+          : pageId === "mcp" ? space.xl : settingsCompact() ? space.x3l : space.x3l + space.xs,
       }}>
         <View style={{ flexDirection: "row", flexWrap: pageId === "mcp" ? "wrap" : undefined, alignItems: "center", gap: space.sm }}>
           <If when={!settingsCompact() || pageId === "mcp" || (settingsScopeOf(pageId) === "preferences" && accountSyncCaptionShown())}>
