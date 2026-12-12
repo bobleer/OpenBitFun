@@ -2955,20 +2955,23 @@ test("external agents report why a client cannot run, and the document is writte
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
 
   await app.press("Settings");
-  // External agents live on the MCP servers page now.
   await app.press("nav-settings-page-mcp");
-  await app.waitFor("External agents");
-  // A running client and one whose adapter is missing, each with its own state.
-  await app.waitFor("OpenCode · opencode");
-  await app.waitFor("opencode acp · running");
-  await app.waitFor("Codex CLI · codex");
-  await app.waitFor("npx --yes @agentclientprotocol/codex-acp@latest · missing codex-acp");
-  await app.waitFor("The codex-acp adapter is not installed");
+  await app.waitFor("mcp-json-toggle");
+  expect(app.shows("acp-json-toggle")).toBe(false);
+  await app.press("nav-settings-page-external-agents");
+  await app.waitFor("acp-json-toggle");
+  expect(app.shows("mcp-json-toggle")).toBe(false);
+  await app.waitFor("text:OpenCode");
+  await app.waitFor("text:Running");
+  await app.waitFor("text:Codex CLI");
+  await app.waitFor("Install codex-acp to use this agent");
+  expect(app.texts().join(" ")).not.toContain("@agentclientprotocol/");
 
   // The adapter download refreshes the requirements before updating the row.
   await app.press("Download adapter");
   expect(adapterDownloads).toEqual([{ clientId: "codex" }]);
-  await app.waitFor("npx --yes @agentclientprotocol/codex-acp@latest · runnable");
+  await app.waitFor("Install codex-acp to use this agent", { state: "gone" });
+  await app.waitFor("text:Disabled");
   await app.waitFor("text:Download adapter", { state: "gone" });
 
   await app.press("acp-json-toggle");
@@ -2984,14 +2987,49 @@ test("external agents report why a client cannot run, and the document is writte
   await app.keyboard.press("mod+a");
   await app.paste("acp-json", { text: empty });
   await app.press("acp-json-save");
-  await app.waitFor("No external agent is configured on this machine.");
+  await app.waitFor("No agents configured. Add an ACP agent in the JSON configuration.");
   await app.waitFor("acp-json-modal", { state: "gone" });
   expect(backend.acpSaves).toEqual([empty]);
-  expect(app.shows("OpenCode · opencode")).toBe(false);
+  expect(app.shows("acp-permission-opencode")).toBe(false);
 
   await app.press("acp-json-toggle");
   await app.waitFor("acp-json");
   expect(app.value("acp-json")).toBe(empty);
+});
+
+test("ACP presets require an explicit add and stop offering configured agents", async () => {
+  const backend = createBackend({ acpClients: [], acpProbes: [
+    { id: "claude-code", presetName: "Claude Code", runnable: true },
+    { id: "codex", presetName: "Codex", runnable: true },
+  ] });
+  const invoke = backend.handlers["openbitfun.invoke"];
+  const writes: string[] = [];
+  backend.handlers["openbitfun.invoke"] = data => {
+    const { action, request } = data as { action: string; request?: { clientId: string } };
+    if (action === "add_acp_client_preset") {
+      writes.push(request!.clientId);
+      return { ok: true, value: null };
+    }
+    if (action === "get_acp_clients" && writes.length) {
+      return { ok: true, value: [{ id: "codex", name: "Codex", enabled: true, command: "codex-acp" }] };
+    }
+    return invoke(data);
+  };
+  const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await app.press("Settings");
+  await app.press("nav-settings-page-external-agents");
+  await app.waitFor("id:acp-preset-select");
+  expect(app.enabled("id:acp-add-preset")).toBe(false);
+  await app.press("id:acp-preset-select");
+  await app.press("acp-preset-codex");
+  expect(writes).toHaveLength(0);
+  await app.press("id:acp-add-preset");
+  await app.waitUntil(() => writes.length > 0 && app.enabled("id:acp-preset-select"));
+  expect(writes).toEqual(["codex"]);
+  expect(app.enabled("id:acp-add-preset")).toBe(false);
+  await app.press("id:acp-preset-select");
+  await app.waitFor("acp-preset-claude-code");
+  expect(app.shows("acp-preset-codex")).toBe(false);
 });
 
 test("a host without ACP commands hides the external-agents section", async () => {
@@ -2999,7 +3037,7 @@ test("a host without ACP commands hides the external-agents section", async () =
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
 
   await app.press("Settings");
-  await app.press("nav-settings-page-mcp");
+  await app.press("nav-settings-page-external-agents");
   // The section says it is not available here instead of drawing an empty list.
   await app.waitFor("Not available on this device");
   expect(app.shows("acp-json-toggle")).toBe(false);
@@ -3040,38 +3078,31 @@ test("usage draws the host's totals for the chosen range", async () => {
   });
 });
 
-test("usage draws the fixed six-month activity grid beside the range", async () => {
+test("Activity & usage switches between the host’s six-month calendar and period statistics", async () => {
   const backend = createBackend({ usageActivity: fixtureUsageActivity(new Date("2026-06-01T00:00:00Z")) });
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
-
   await app.press("Settings");
   await app.press("nav-settings-page-usage");
-  await app.waitFor("Usage");
-  // The grid is the host's view model: its total, not a sum of trend buckets.
-  await app.waitFor("Each cell is one day; the busiest day is darkest. 4.0K tokens over the window.");
-  const heading = "Activity · 2025-12-01 – 2026-06-01, by day";
-  await app.waitFor(heading);
-  expect(app.texts().indexOf(heading)).toBeLessThan(
-    app.texts().indexOf("Selected period"),
-  );
-  expect(app.layout("usage-activity-heatmap")?.height).toBe(96);
-
-  // One read of the host's day-keyed activity, in this surface's zone.
-  const window = backend.usageRequests.find(call => call.command === "get_token_usage_activity");
-  expect(window).toMatchObject({ months: 6, includeSubagent: true });
-  expect(backend.usageRequests.some(call => call.timeRange === "custom")).toBe(false);
-
-  // Switching the range reads the range again; the grid's window does not move.
+  await app.press("id:usage-tab-activity");
+  await app.waitFor("settings-activity-heatmap");
+  await app.waitFor("2025-12-01 – 2026-06-01");
+  await app.waitFor("settings-activity-summary >> text:4.0K");
+  expect(backend.usageRequests.find(call => call.command === "get_token_usage_activity"))
+    .toMatchObject({ months: 6, includeSubagent: true });
+  const width = app.layout("settings-activity-heatmap")!.width;
+  expect(width).toBeGreaterThan(app.layout("settings-activity-summary")!.width * 0.85);
+  await app.hover("settings-activity-heatmap");
+  await app.waitUntil(() => app.texts().some(text => /^2026-\d{2}-\d{2} · [\d,]+ tokens$/.test(text)));
+  await app.press("id:usage-tab-statistics");
+  await app.waitFor("id:usage-range-select");
+  expect(app.shows("settings-activity-heatmap")).toBe(false);
   await app.waitUntil(() => app.enabled("id:usage-range-select"));
   await app.press("id:usage-range-select");
   await app.press("label:usage-range-today");
-  await app.waitFor("Each cell is one day; the busiest day is darkest. 4.0K tokens over the window.");
-  expect(backend.usageRequests.filter(call => call.command === "get_token_usage_activity").length).toBe(1);
-
   await app.waitUntil(() => app.enabled("label:usage-reload"));
   await app.press("label:usage-reload");
-  await app.waitUntil(() => backend.usageRequests.filter(call => call.command === "get_token_usage_activity").length === 2);
-  expect(backend.usageRequests.filter(call => call.timeRange === "today").length).toBe(2);
+  await app.waitUntil(() => backend.usageRequests.filter(call => call.timeRange === "today").length === 2);
+  expect(backend.usageRequests.filter(call => call.command === "get_token_usage_activity")).toHaveLength(1);
 });
 
 test("a host that refuses the activity window keeps the range and says why", async () => {
@@ -3080,9 +3111,11 @@ test("a host that refuses the activity window keeps the range and says why", asy
 
   await app.press("Settings");
   await app.press("nav-settings-page-usage");
+  await app.press("id:usage-tab-activity");
+  await app.waitFor("the host answered the range but not the activity window");
+  expect(app.shows("settings-activity-heatmap")).toBe(false);
+  await app.press("id:usage-tab-statistics");
   await app.waitFor("id:usage-total-tokens >> text:120K");
-  await app.waitFor("This host would not answer the six-month activity window.");
-  expect(app.texts().join("\n")).not.toContain("tokens over the window.");
 });
 
 test("a host older than the activity view model asks for an update instead of keying days here", async () => {
@@ -3091,9 +3124,11 @@ test("a host older than the activity view model asks for an update instead of ke
 
   await app.press("Settings");
   await app.press("nav-settings-page-usage");
+  await app.press("id:usage-tab-activity");
+  await app.waitFor("Update OpenBitFun on this device to see its activity.");
+  expect(app.shows("settings-activity-heatmap")).toBe(false);
+  await app.press("id:usage-tab-statistics");
   await app.waitFor("id:usage-total-tokens >> text:120K");
-  await app.waitFor("Update OpenBitFun on this device to see the activity chart; its version is too old to compute it.");
-  expect(app.texts().join("\n")).not.toContain("tokens over the window.");
 });
 
 test("a host that offers no usage statistics says so instead of showing zeros", async () => {
@@ -3102,7 +3137,7 @@ test("a host that offers no usage statistics says so instead of showing zeros", 
 
   await app.press("Settings");
   await app.press("nav-settings-page-usage");
-  await app.waitFor("This device reports no usage statistics, so nothing is invented here.");
+  await app.waitFor("Usage statistics are unavailable on this device.");
   expect(app.shows("id:usage-total-tokens")).toBe(false);
 });
 
@@ -3298,6 +3333,15 @@ test("a host that reports no log folder says so and offers no actions", async ()
 
 test("settings writes tool and hook switches as leaf paths, not whole objects", async () => {
   const backend = createBackend();
+  const base = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = data => {
+    const { action } = data as { action: string };
+    if (action === "computer_use_get_status") return { ok: true, value: { computerUseEnabled: true,
+      permissions: { platform: "macos", permissions: [{ kind: "accessibility", state: "granted", requestable: false }] },
+    } };
+    if (action === "browser_control_get_status") return { ok: true, value: { cdpAvailable: false, browserKind: "chrome" } };
+    return base(data);
+  };
   const app = await open("./App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
 
   await app.press("Settings");
@@ -3474,7 +3518,7 @@ test("commit attribution writes its own leaf, and external import reports an uns
   await app.waitFor("Not available on this device");
   expect(app.shows("id:external-removed-toggle")).toBe(false);
   expect(app.shows("id:external-import-tab-resources")).toBe(false);
-  await app.press("nav-settings-page-mcp");
+  await app.press("nav-settings-page-external-agents");
   await app.waitFor("acp-json-toggle");
 });
 

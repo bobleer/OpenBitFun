@@ -1,19 +1,11 @@
 // Token usage over a time range: what the desktop's Data > Usage page shows.
 //
-// The period read supplies the totals and distributions. The activity panel
-// stays on the host's independent, day-keyed six-month view shared with Home.
+// A single period read supplies the totals, trends and distributions.
 
 import { signal } from "nsh";
 import { backendConnection, invokeCommand } from "./bridge";
-import { tr } from "./i18n";
 import { deviceContext } from "./state";
-import {
-  fetchUsageActivity,
-  localTimeZone,
-  UsageActivityUnavailable,
-  type UsageActivityCell,
-  type UsageActivityView,
-} from "./usageActivity";
+import { localTimeZone } from "./usageActivity";
 
 /** One aggregated row: a model, a group or an endpoint. */
 export interface UsageEntry {
@@ -54,11 +46,6 @@ export const USAGE_RANGES: ReadonlyArray<{ value: string; label: string }> = [
   { value: "all", label: "All" },
 ];
 
-/** One cell of the activity grid, as the host keyed it. */
-export type UsageActivityDay = UsageActivityCell;
-
-export type UsageActivity = UsageActivityView;
-
 /** The two ways the desktop groups the same usage: by model, or by group. */
 export const USAGE_DISTRIBUTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: "model", label: "Model" },
@@ -70,7 +57,6 @@ const DISTRIBUTION_ROWS = 5;
 
 export const usageRange = signal("thisMonth");
 export const usageLoading = signal(false);
-export const usageActivityLoading = signal(false);
 export const usageTotals = signal<UsageTotals | null>(null);
 export const usageModels = signal<UsageEntry[]>([]);
 export const usageGroups = signal<UsageEntry[]>([]);
@@ -87,11 +73,6 @@ export const usageGranularity = signal("");
 export const usageNotice = signal("");
 /** The host refused the command because it does not offer usage statistics. */
 export const usageUnsupported = signal(false);
-/** The fixed six-month window behind the heatmap; `null` when unread. */
-export const usageActivity = signal<UsageActivity | null>(null);
-/** Why the heatmap has no data, when the range above still does. */
-export const usageActivityNotice = signal("");
-
 function usageScope() {
   return { connection: backendConnection(), target: deviceContext(), timeZone: localTimeZone() };
 }
@@ -99,7 +80,6 @@ function usageScope() {
 type UsageScope = ReturnType<typeof usageScope>;
 let loadedScope: UsageScope | null = null;
 let rangeRequest = 0;
-let activityRequest = 0;
 
 function sameUsageScope(left: UsageScope, right: UsageScope | null): boolean {
   return left.connection === right?.connection && left.target === right.target && left.timeZone === right.timeZone;
@@ -136,7 +116,7 @@ function readEntries(raw: unknown): UsageEntry[] {
     .sort((left, right) => right.tokens - left.tokens);
 }
 
-/** The trend the host returned, read once so both the rows and the grid agree. */
+/** Buckets for the selected period, in host order. */
 function readBuckets(raw: unknown): UsageBucket[] {
   const trend = Array.isArray(raw) ? raw : [];
   return trend.map(entry => {
@@ -215,37 +195,13 @@ async function readUsageRange(scope: UsageScope, keepContent: boolean): Promise<
   }
 }
 
-async function readActivity(scope: UsageScope, keepContent: boolean): Promise<void> {
-  const request = ++activityRequest;
-  const current = () => request === activityRequest && isCurrentUsageDevice(scope);
-  usageActivityLoading.set(true);
-  usageActivityNotice.set("");
-  if (!keepContent) usageActivity.set(null);
-  try {
-    const activity = await fetchUsageActivity(undefined, { target: scope.target }, scope.timeZone);
-    if (current()) usageActivity.set(activity);
-  } catch (error) {
-    if (!current()) return;
-    usageActivityNotice.set(
-      error instanceof UsageActivityUnavailable && error.reason === "host_outdated"
-        ? tr("usage.activityHostOutdated")
-        : tr("settings.usage.activityFailed"),
-    );
-  } finally {
-    if (request === activityRequest) {
-      if (!isCurrentUsageDevice(scope)) loadedScope = null;
-      usageActivityLoading.set(false);
-    }
-  }
-}
-
-/** Entering a device's usage page and refreshing read both sections. */
-export async function loadUsage(force = false): Promise<void> {
+/** Refresh on entry, retaining the current device's figures during the read. */
+export async function loadUsage(): Promise<void> {
   const scope = usageScope();
   const keepContent = sameUsageScope(scope, loadedScope);
-  if (keepContent && !force) return;
+  if (keepContent && usageLoading()) return;
   loadedScope = scope;
-  await Promise.all([readUsageRange(scope, keepContent), readActivity(scope, keepContent)]);
+  await readUsageRange(scope, keepContent);
 }
 
 /** Switches the range and reads it again. */
