@@ -1027,6 +1027,7 @@ export const componentAppearance = computed(() => {
   const tokens = resolvedAppearanceId() === `openbitfun-${scheme}` ? base : {
     ...base,
     ...workbenchControlPaint(),
+    "color.surface.chrome": colors.chromeBg,
     "color.surface.scene": colors.canvas,
     "color.surface.workbench": colors.canvasSubtle,
     "color.surface.panel": colors.canvasSubtle,
@@ -1104,6 +1105,8 @@ export const componentChromeAppearance = computed(() => {
     ...(isSplitChromePalette(colors) ? {
       "color.keyHint.background": colors.chromeHover,
       "color.keyHint.content": colors.chromeTextMuted,
+      "color.action.neutral.surfaceHover": colors.chromeHover,
+      "color.action.neutral.surfacePressed": colors.chromeActive,
     } : {}),
     "color.selection.surface": colors.chromeActive,
     "color.action.neutral.surface": colors.chromeHover,

@@ -190,13 +190,15 @@ export interface DropdownMenuProps {
   compactItemHeight?: number;
   /** `"sheet"` presents the menu as a full-width bottom sheet on phones and mobile browsers. */
   presentation?: "popover" | "sheet";
+  /** `"pill"` rounds single-line popover rows into capsules while leaving multi-line hint rows rounded-rect. */
+  itemShape?: "default" | "pill";
   instantMotion?: boolean;
   confirmationLabels: { cancel: string; confirm: string };
   renderTooltip?: (label: string) => JSX.Element;
   dangerPressed?: string;
 }
 
-function AnchoredMenuList(props: Pick<DropdownMenuProps, "compactItemHeight" | "instantMotion" |
+function AnchoredMenuList(props: Pick<DropdownMenuProps, "compactItemHeight" | "itemShape" | "instantMotion" |
   "confirmationLabels" | "renderTooltip" | "dangerPressed"> & {
   items: ReadonlyArray<DropdownMenuItem>;
   placement: Placement;
@@ -317,6 +319,9 @@ function AnchoredMenuList(props: Pick<DropdownMenuProps, "compactItemHeight" | "
     if (next) highlight(next.id, true);
   };
 
+  const pillMenu = () => props.itemShape === "pill" && !props.sheet;
+  const isPillRow = (item: DropdownMenuItem | null | undefined) => pillMenu() && !item?.hint;
+
   const surfaceStyle = (): ViewStyle => {
     if (props.sheet) {
       return {
@@ -339,6 +344,7 @@ function AnchoredMenuList(props: Pick<DropdownMenuProps, "compactItemHeight" | "
     }
     return {
       ...menuSurfaceStyle(),
+      ...(pillMenu() ? { borderRadius: sizeToken("radius.xl") + space(1) } : {}),
       ...popoverWidth(),
       maxHeight: props.maxHeight,
       padding: menuSize("surfacePadding"),
@@ -394,7 +400,7 @@ function AnchoredMenuList(props: Pick<DropdownMenuProps, "compactItemHeight" | "
               activeRect={activeHighlightRect}
               instant={props.instantMotion}
               backgroundColor={() => (activeItem()?.danger ? token("color.status.danger.surface") : listRowHoverBg())}
-              radius={menuSize("itemRadius")}
+              radius={isPillRow(activeItem()) ? sizeToken("radius.pill") : menuSize("itemRadius")}
             />
           </If>
           <Each of={props.items} key={item => item.id}>
@@ -435,9 +441,9 @@ function AnchoredMenuList(props: Pick<DropdownMenuProps, "compactItemHeight" | "
                           minHeight: props.compactItemHeight ?? menuSize("itemHeight"),
                           flexDirection: "row",
                           alignItems: "center",
-                          paddingHorizontal: menuSize("itemPaddingInline"),
+                          paddingHorizontal: isPillRow(item()) ? space(3) : menuSize("itemPaddingInline"),
                           paddingVertical: space(1),
-                          borderRadius: menuSize("itemRadius"),
+                          borderRadius: isPillRow(item()) ? sizeToken("radius.pill") : menuSize("itemRadius"),
                           borderCurve: "continuous",
                           backgroundColor:
                             confirmingId() === null &&
@@ -629,6 +635,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
           >
             <AnchoredMenuList
               compactItemHeight={props.compactItemHeight}
+              itemShape={props.itemShape}
               instantMotion={props.instantMotion}
               confirmationLabels={props.confirmationLabels}
               renderTooltip={props.renderTooltip}

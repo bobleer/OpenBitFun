@@ -1025,7 +1025,7 @@ test("the permission pill writes the session's mode", async () => {
     workspaceId: "workspace-1",
   });
   await app.waitFor("permission-mode-warning");
-  expect(app.shows("id:permission-mode-icon-unlock")).toBe(true);
+  expect(app.shows("id:permission-mode-icon-shield-alert")).toBe(true);
 
   // Toggling the warning button opens and closes right-aligned over itself, and switching across auto / ask updates the icon.
   await app.press("permission-mode-warning");
@@ -1037,7 +1037,7 @@ test("the permission pill writes the session's mode", async () => {
   await app.waitFor("label:permission-mode-popover-end");
   await app.press("permission-mode-auto");
   await app.waitFor("permission-mode-pill");
-  expect(app.shows("id:permission-mode-icon-sparkles")).toBe(true);
+  expect(app.shows("id:permission-mode-icon-shield-check")).toBe(true);
 
   await app.press("permission-mode-pill");
   await app.waitFor("label:permission-mode-popover-end");
@@ -2646,7 +2646,8 @@ test("the model menu validates and applies custom session context length", async
         (call.request as { contextWindowOverride?: number })?.contextWindowOverride === 64_000,
     ),
   );
-  await app.waitFor("label:bot-capsule-trigger >> text:64K");
+  await app.waitFor("id:model-config-side-panel >> text:64K");
+  expect(app.shows("label:bot-capsule-trigger >> text:64K")).toBe(false);
 });
 
 test("hovering model picker rows keeps the list width and position steady across desktop widths", async () => {
@@ -4433,34 +4434,100 @@ test("composer endActions keep uniform optical spacing across model pill, shield
   });
   await app.waitFor("context-usage");
 
+  const leftCapsule = app.layout("id:composer-left-capsule")!;
+  const rightCapsule = app.layout("id:composer-right-capsule")!;
+  const actionCapsule = app.layout("id:composer-action-capsule")!;
   const plus = app.layout("composer-plus")!;
   const agent = app.layout("agent-picker")!;
   const model = app.layout("bot-capsule-trigger")!;
-  const shield = app.layout("permission-mode-pill")!;
   const ring = app.layout("context-usage")!;
+  const shield = app.layout("permission-mode-pill")!;
   const submit = app.layout("Send")!;
 
+  expect(leftCapsule).not.toBeNull();
+  expect(rightCapsule).not.toBeNull();
+  expect(actionCapsule).not.toBeNull();
   expect(plus).not.toBeNull();
   expect(agent).not.toBeNull();
   expect(model).not.toBeNull();
-  expect(shield).not.toBeNull();
   expect(ring).not.toBeNull();
+  expect(shield).not.toBeNull();
   expect(submit).not.toBeNull();
 
-  // Every desktop composer toolbar control shares the same 30px height and baseline; circular icon buttons are 30x30.
-  for (const box of [plus, agent, model, shield, ring, submit]) {
-    expect(Math.abs(box.height - 30)).toBeLessThanOrEqual(1);
+  // All three outer capsules share the exact 34px height; every embedded control shares the 26px concentric track.
+  for (const cap of [leftCapsule, rightCapsule, actionCapsule]) {
+    expect(Math.abs(cap.height - 34)).toBeLessThanOrEqual(1);
+    expect(Math.abs((cap.y + cap.height / 2) - (actionCapsule.y + actionCapsule.height / 2))).toBeLessThanOrEqual(1);
+  }
+  for (const box of [plus, agent, model, ring, shield, submit]) {
+    expect(Math.abs(box.height - 26)).toBeLessThanOrEqual(1);
     expect(Math.abs((box.y + box.height / 2) - (submit.y + submit.height / 2))).toBeLessThanOrEqual(1);
   }
-  for (const circle of [plus, shield, ring, submit]) {
-    expect(Math.abs(circle.width - 30)).toBeLessThanOrEqual(1);
+  for (const circle of [plus, ring, shield, submit]) {
+    expect(Math.abs(circle.width - 26)).toBeLessThanOrEqual(1);
   }
 
-  // Transparent 30x30 controls sit 2px apart; the solid submit circle adds 6px left optical compensation (8px box gap).
-  const modelToShield = shield.x - (model.x + model.width);
-  const shieldToRing = ring.x - (shield.x + shield.width);
-  const ringToSubmit = submit.x - (ring.x + ring.width);
-  expect(Math.abs(modelToShield - 2)).toBeLessThanOrEqual(1);
-  expect(Math.abs(shieldToRing - 2)).toBeLessThanOrEqual(1);
-  expect(Math.abs(ringToSubmit - 8)).toBeLessThanOrEqual(1);
+  // Concentric 4px inset on top, bottom, left, and right edges of all three capsules (outer r=17, inner r=13).
+  expect(Math.abs((plus.y - leftCapsule.y) - 4)).toBeLessThanOrEqual(1);
+  expect(Math.abs(((leftCapsule.y + leftCapsule.height) - (plus.y + plus.height)) - 4)).toBeLessThanOrEqual(1);
+  expect(Math.abs((plus.x - leftCapsule.x) - 4)).toBeLessThanOrEqual(1);
+  expect(Math.abs(((leftCapsule.x + leftCapsule.width) - (agent.x + agent.width)) - 4)).toBeLessThanOrEqual(1);
+
+  expect(Math.abs((model.y - rightCapsule.y) - 4)).toBeLessThanOrEqual(1);
+  expect(Math.abs(((rightCapsule.y + rightCapsule.height) - (model.y + model.height)) - 4)).toBeLessThanOrEqual(1);
+  expect(Math.abs((model.x - rightCapsule.x) - 4)).toBeLessThanOrEqual(1);
+  expect(Math.abs(((rightCapsule.x + rightCapsule.width) - (ring.x + ring.width)) - 4)).toBeLessThanOrEqual(1);
+
+  expect(Math.abs((shield.y - actionCapsule.y) - 4)).toBeLessThanOrEqual(1);
+  expect(Math.abs(((actionCapsule.y + actionCapsule.height) - (submit.y + submit.height)) - 4)).toBeLessThanOrEqual(1);
+  expect(Math.abs((shield.x - actionCapsule.x) - 4)).toBeLessThanOrEqual(1);
+  expect(Math.abs(((actionCapsule.x + actionCapsule.width) - (submit.x + submit.width)) - 4)).toBeLessThanOrEqual(1);
+
+  // Left capsule separates `+` and agent by 9px (4+1+4); engine capsule separates model and ring by 9px;
+  // action capsule sits 6px to the right and pairs permission shield right next to submit (4px gap).
+  const plusToAgent = agent.x - (plus.x + plus.width);
+  const modelToRing = ring.x - (model.x + model.width);
+  const engineToAction = actionCapsule.x - (rightCapsule.x + rightCapsule.width);
+  const shieldToSubmit = submit.x - (shield.x + shield.width);
+  expect(Math.abs(plusToAgent - 9)).toBeLessThanOrEqual(1);
+  expect(Math.abs(modelToRing - 9)).toBeLessThanOrEqual(1);
+  expect(Math.abs(engineToAction - 6)).toBeLessThanOrEqual(1);
+  expect(Math.abs(shieldToSubmit - 4)).toBeLessThanOrEqual(1);
+
+  // Adjacent capsule dividers hide while either neighboring control is hovered, and stay visible for non-adjacent hovers.
+  expect(app.viewStyle("id:composer-left-divider")?.opacity).toBe(1);
+  expect(app.viewStyle("id:composer-right-divider")?.opacity).toBe(1);
+
+  await app.hover("composer-plus");
+  await app.waitUntil(() => app.viewStyle("id:composer-left-divider")?.opacity === 0);
+  expect(app.viewStyle("id:composer-right-divider")?.opacity).toBe(1);
+
+  await app.hover("agent-picker");
+  await app.waitUntil(() => app.viewStyle("id:composer-left-divider")?.opacity === 0);
+  expect(app.viewStyle("id:composer-right-divider")?.opacity).toBe(1);
+
+  await app.hover("bot-capsule-trigger");
+  await app.waitUntil(() => app.viewStyle("id:composer-right-divider")?.opacity === 0);
+  await app.waitUntil(() => app.viewStyle("id:composer-left-divider")?.opacity === 1);
+
+  await app.hover("context-usage");
+  await app.waitUntil(() => app.viewStyle("id:composer-right-divider")?.opacity === 0);
+  await app.waitFor("id:context-usage-pill-label");
+  expect(app.shows("label:context-usage >> text:128K")).toBe(true);
+  const expandedRing = app.layout("context-usage")!;
+  const expandedPill = app.layout("id:context-usage-pill")!;
+  const expandedFill = app.layout("id:context-usage-pill-fill")!;
+  expect(expandedRing.width).toBeGreaterThan(36);
+  expect(Math.abs(expandedRing.height - 26)).toBeLessThanOrEqual(1);
+  expect(Math.abs(expandedPill.height - 20)).toBeLessThanOrEqual(1);
+  expect(Math.abs((expandedPill.y + expandedPill.height / 2) - (expandedRing.y + expandedRing.height / 2))).toBeLessThanOrEqual(1);
+  expect(Math.abs((expandedRing.x + expandedRing.width) - (ring.x + ring.width))).toBeLessThanOrEqual(1);
+  expect(expandedFill.width).toBeGreaterThan(0);
+  expect(expandedFill.width).toBeLessThan(expandedPill.width);
+  expect(Math.abs(expandedFill.height - expandedPill.height)).toBeLessThanOrEqual(1);
+
+  await app.hover("permission-mode-pill");
+  await app.waitUntil(() => app.viewStyle("id:composer-right-divider")?.opacity === 1);
+  await app.waitFor("id:context-usage-pill-label", { state: "gone" });
+  expect(Math.abs(app.layout("context-usage")!.width - 26)).toBeLessThanOrEqual(1);
 });

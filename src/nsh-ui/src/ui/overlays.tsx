@@ -103,7 +103,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
   return <UiTheme.Provider value={componentAppearance()}>
     <SharedDropdownMenu open={props.open && !useNativeSheet()} anchor={props.anchor} items={props.items}
       placement={props.placement} align={props.align} offset={props.offset} maxHeight={props.maxHeight}
-      onClose={props.onClose} onExitComplete={props.onExitComplete}
+      itemShape={props.itemShape} onClose={props.onClose} onExitComplete={props.onExitComplete}
       presentation={compactLayout() ? "sheet" : "popover"}
       compactItemHeight={compactLayout() ? layout.touchTarget : undefined} instantMotion={isHeadlessMotionSync()}
       confirmationLabels={{ cancel: tr("common.cancel"), confirm: tr("common.confirm") }}
@@ -115,12 +115,13 @@ export interface ContextMenuOverlayProps {
   open: boolean;
   position: Point | null;
   items: ReadonlyArray<DropdownMenuItem>;
+  itemShape?: DropdownMenuProps["itemShape"];
   onClose: () => void;
 }
 
 export function ContextMenuOverlay(props: ContextMenuOverlayProps) {
   return <DropdownMenu open={props.open && props.position !== null} anchor={props.position} items={props.items}
-    maxHeight={400} offset={2} onClose={props.onClose} />;
+    itemShape={props.itemShape} maxHeight={400} offset={2} onClose={props.onClose} />;
 }
 
 export type SelectDropdownProps<T extends string = string> = Omit<SharedSelectDropdownProps<T>,

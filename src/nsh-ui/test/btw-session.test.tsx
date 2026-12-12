@@ -253,7 +253,8 @@ test("BTW shares model config side panel, composer controls, and aligned pane fo
   await app.keyboard.press("escape");
   await app.waitFor("id:model-config-side-panel", { state: "gone" });
   expect(modelWrites).toHaveLength(0);
-  expect(app.shows("label:btw-bot-capsule-trigger >> text:Low · 256K")).toBe(true);
+  expect(app.shows("label:btw-bot-capsule-trigger >> text:Low")).toBe(true);
+  expect(app.shows("label:btw-bot-capsule-trigger >> text:256K")).toBe(false);
 
   await app.type("side-question-input", "Check the config panel");
   await app.press("side-question-ask");
