@@ -8874,6 +8874,18 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             .await
     }
 
+    /// An idle parent can still own children, and a terminal turn may still be
+    /// flushing its result after the Session has transitioned to Idle.
+    pub(super) fn has_session_work(&self, session_id: &str) -> bool {
+        self.session_executions.count(session_id) != 0
+            || self.active_subagent_executions.iter().any(|task| {
+                task.parent_session_id == session_id || task.subagent_session_id == session_id
+            })
+            || self.background_subagent_tasks.iter().any(|task| {
+                task.parent_session_id == session_id || task.subagent_session_id == session_id
+            })
+    }
+
     pub(super) fn register_session_execution(
         &self,
         session_id: &str,
