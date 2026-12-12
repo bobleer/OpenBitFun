@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:66087a2ceb541e38",
+  "digest": "fnv1a64:6520b912e5c6d54e",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -12369,6 +12369,12 @@
       "id": "read_background_command_output",
       "route": {
         "kind": "by_target"
+      }
+    },
+    {
+      "id": "read_bundled_renderer_asset",
+      "route": {
+        "kind": "entry_local"
       }
     },
     {
