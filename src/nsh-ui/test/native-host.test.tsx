@@ -6,7 +6,9 @@
 import { expect, open, test } from "nsh/test";
 // @ts-ignore host.js is an untyped plain ES module loaded by the web player.
 import { createHost } from "../host.js";
+import { mainWindowChrome } from "../src/nshDesktopShell";
 import { createTextChunkCoalescer } from "../src/textChunkCoalescer";
+import { space } from "../src/theme";
 import { showAllSessions, openSession, createBackend, type Backend } from "./support";
 
 const DESKTOP = { width: 1440, height: 900, platform: "macos" as const };
@@ -144,6 +146,43 @@ test("a backend that failed to start says so instead of rendering an empty app",
 
   await app.waitFor("label:backend-connection-banner");
   expect(app.texts().some(text => text.includes("bootstrap failed: disk full"))).toBe(true);
+});
+
+test("the main window is frameless only on Windows", () => {
+  // The headless host always reports zero title bar insets, regardless of frame.
+  expect(mainWindowChrome("windows")).toEqual({ frame: "none" });
+  expect(mainWindowChrome("macos").frame).toBeUndefined();
+  expect(mainWindowChrome("linux").frame).toBeUndefined();
+});
+
+test("Windows gives the caption space to the workbench and still handles system close", async () => {
+  const wire = wireHost(createBackend());
+  const app = await open("./fixtures/nativeApp.tsx", {
+    ...DESKTOP, platform: "windows", host: { handlers: wire.handlers },
+  });
+  await openSession(app, "NSH skeleton");
+  expect(app.shows("label:window-controls")).toBe(false);
+  expect(app.shows("id:windows-title-bar")).toBe(false);
+  expect(app.shows("id:window-caption-divider")).toBe(false);
+  expect(app.layout("id:session-header")!.y).toBe(0);
+  const expectToolsAtEdge = () => {
+    const tools = app.layout("id:session-tools-toggle")!;
+    expect(DESKTOP.width - tools.x - tools.width).toBe(space.md);
+  };
+  expectToolsAtEdge();
+
+  await app.press("id:session-split-toggle");
+  await app.waitFor("session-pane-close-1");
+  expectToolsAtEdge();
+  await app.press("session-pane-close-1");
+  await app.press("id:session-tools-toggle");
+  await app.waitFor("aux-close");
+  expectToolsAtEdge();
+
+  await app.window("main").pressClose();
+  await app.waitUntil(() => app.window("main").state()?.visible === false);
+  await app.reopen();
+  await app.waitUntil(() => app.window("main").state()?.visible === true);
 });
 
 test("the NSH desktop shell owns the window: menu shortcuts, close press, About from ready()", async () => {

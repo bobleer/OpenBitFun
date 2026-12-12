@@ -5,7 +5,7 @@
 // from here and talk to this device's backend themselves (`desktopPresence.tsx`).
 
 import { computed, effect, Notifications, platform, signal, type ImageAsset } from "nsh";
-import { Application, isAvailable, Menu, Tray, Window, windows, type MenuItem, type WindowRef } from "nsh/desktop";
+import { Application, isAvailable, Menu, Tray, Window, windows, type MenuItem, type WindowAttributes, type WindowRef } from "nsh/desktop";
 import { CARD_WINDOW_PREFIX, PET_WINDOW_ID, startDesktopPresence } from "./desktopPresence";
 import { startMiniAppWindows } from "./miniAppWindows";
 import { COMPACT_CHAT_WINDOW_ID, startCompactChatWindow } from "./compactChatWindow";
@@ -56,6 +56,22 @@ function windowById(id: string): WindowRef | null {
  */
 export function mainWindow(): WindowRef | null {
   return windowById("main");
+}
+
+export function mainWindowChrome(os: typeof platform.os): Partial<WindowAttributes> {
+  // A hidden Windows title bar still draws caption buttons over the toolbar.
+  // Removing the frame keeps resizing and the window's system commands enabled.
+  if (os === "windows") return { frame: "none" };
+  if (os === "macos") {
+    return {
+      titleBar: {
+        style: "hidden",
+        height: macWindowTitleBarHeight,
+        controlsOffset: { x: macWindowControlsInset, y: macWindowControlsInset },
+      },
+    };
+  }
+  return {};
 }
 
 function showMainWindow(): void {
@@ -277,6 +293,10 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
     inAppUpdates: true,
     menuShortcutIds: MENU_SHORTCUT_IDS,
     async probe(sink: WindowChromeSink) {
+      // Neither macOS traffic lights nor a frameless Windows window needs
+      // fallback buttons, including before the main window registers.
+      const shellOwnsControls = os === "macos" || os === "windows";
+      sink.setSystemWindowControls(shellOwnsControls);
       sink.setNative(isAvailable);
       sink.setPlatform(isAvailable ? os : "");
       // The root's window registers after the app mounts (NSH 0.7): the shell
@@ -286,16 +306,7 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
         if (!win) return;
         // NSH removes listeners when their owning effect reruns. Keep this
         // subscription independent of focus, bounds and title bar updates.
-        win.set({ closeOnPress: false });
-        if (os === "macos") {
-          win.set({
-            titleBar: {
-              style: "hidden",
-              height: macWindowTitleBarHeight,
-              controlsOffset: { x: macWindowControlsInset, y: macWindowControlsInset },
-            },
-          });
-        }
+        win.set({ closeOnPress: false, ...mainWindowChrome(os) });
         win.on("closePress", requestClose);
       });
       effect(() => {
@@ -303,11 +314,10 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
         if (!win) return;
         const bar = win.titleBar();
         const state = win.state();
-        // The title bar is hidden (nsh.json `window.titleBar`): the system's
-        // controls sit inside the app's own bar and say how wide they are.
+        // Use the host's actual clearance, including zero after the frame goes away.
         sink.setTitleBarInsets({ left: bar.left, right: bar.right });
         sink.setOverlayTitlebar(os === "macos" && bar.left > 0);
-        sink.setSystemWindowControls(os === "macos" || bar.right > 0 || bar.height === 0);
+        sink.setSystemWindowControls(shellOwnsControls || bar.right > 0 || bar.height === 0);
         sink.setFullscreen(state?.mode === "fullScreen");
         sink.setMaximized(state?.mode === "maximized");
       });
