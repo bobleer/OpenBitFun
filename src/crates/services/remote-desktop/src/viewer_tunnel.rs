@@ -22,6 +22,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{sleep, timeout_at, Instant};
 
 use crate::ports::is_viewer_port;
+use crate::tunnel::is_transient_udp_error;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_CONNECTIONS: usize = 24;
@@ -29,6 +30,11 @@ const UDP_BUF_SIZE: usize = 2048;
 const MAX_UDP_FLOWS: usize = 16;
 const UDP_FLOW_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const UDP_REAP_INTERVAL: Duration = Duration::from_secs(15);
+const UDP_PER_PORT_BIND_TIMEOUT: Duration = Duration::from_secs(2);
+/// Dedicated controller virtual UDP port range strictly inside EasyTier's `udp_whitelist`
+/// (`47984..=48175`) and disjoint from host `STREAM_SLOTS` (`48011, 48051, ...`).
+const CONTROLLER_UDP_PORT_FIRST: u16 = MESH_SUNSHINE_PORT_FIRST;
+const CONTROLLER_UDP_PORT_LAST: u16 = 48010;
 
 pub struct ViewerTunnel {
     port: u16,
@@ -153,14 +159,8 @@ impl ViewerUdpTunnel {
 
         // Pre-bind one virtual UDP socket inside the EasyTier UDP allowlist so any
         // bind/stack error fails fast before launching the native viewer process.
-        let mut initial_link_udp = Some(Arc::new(
-            link.bind_udp_in_range(
-                MESH_SUNSHINE_PORT_FIRST,
-                MESH_SUNSHINE_PORT_LAST,
-                CONNECT_TIMEOUT,
-            )
-            .await?,
-        ));
+        let mut initial_link_udp =
+            Some(Arc::new(bind_controller_udp(&link, CONNECT_TIMEOUT).await?));
 
         let local_udp = Arc::new(
             UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
@@ -197,8 +197,19 @@ impl ViewerUdpTunnel {
                         });
                     }
                     res = local_udp.recv_from(&mut buf) => {
-                        let Ok((size, client_addr)) = res else {
-                            break;
+                        let (size, client_addr) = match res {
+                            Ok(v) => v,
+                            Err(err) if is_transient_udp_error(&err) => {
+                                // Windows WinSock returns WSAECONNRESET (10054) when a prior
+                                // `send_to` hit a closed client port (e.g. closing a file-transfer
+                                // sub-window). Never tear down the tunnel for other active flows.
+                                log::debug!("Viewer loopback UDP transient recv error: {err}");
+                                continue;
+                            }
+                            Err(err) => {
+                                log::debug!("Viewer loopback UDP recv ended: {err}");
+                                break;
+                            }
                         };
                         let now_ms = started.elapsed().as_millis() as u64;
                         if let Some(flow) = flows.get(&client_addr) {
@@ -224,14 +235,7 @@ impl ViewerUdpTunnel {
                         let link_udp = if let Some(sock) = initial_link_udp.take() {
                             sock
                         } else {
-                            match link
-                                .bind_udp_in_range(
-                                    MESH_SUNSHINE_PORT_FIRST,
-                                    MESH_SUNSHINE_PORT_LAST,
-                                    CONNECT_TIMEOUT,
-                                )
-                                .await
-                            {
+                            match bind_controller_udp(&link, CONNECT_TIMEOUT).await {
                                 Ok(sock) => Arc::new(sock),
                                 Err(err) => {
                                     log::debug!("Viewer Link UDP bind for flow {client_addr} failed: {err}");
@@ -256,7 +260,17 @@ impl ViewerUdpTunnel {
                                         }
                                     }
                                     res = reply_mesh.recv_from(&mut reply_buf) => {
-                                        let Ok((n, from)) = res else { break };
+                                        let (n, from) = match res {
+                                            Ok(v) => v,
+                                            Err(err) if is_transient_udp_error(&err) => {
+                                                log::debug!("Viewer Link UDP transient recv error: {err}");
+                                                continue;
+                                            }
+                                            Err(err) => {
+                                                log::debug!("Viewer Link UDP recv ended: {err}");
+                                                break;
+                                            }
+                                        };
                                         if from != remote_addr {
                                             continue;
                                         }
@@ -264,8 +278,11 @@ impl ViewerUdpTunnel {
                                             started.elapsed().as_millis() as u64,
                                             Ordering::Relaxed,
                                         );
-                                        if reply_local.send_to(&reply_buf[..n], client_addr).await.is_err() {
-                                            break;
+                                        if let Err(err) = reply_local.send_to(&reply_buf[..n], client_addr).await {
+                                            if !is_transient_udp_error(&err) {
+                                                log::debug!("Viewer loopback UDP send_to {client_addr} ended: {err}");
+                                                break;
+                                            }
                                         }
                                     }
                                 }
@@ -305,6 +322,20 @@ impl ViewerUdpTunnel {
             let _ = task.await;
         }
     }
+}
+
+async fn bind_controller_udp(link: &Link, timeout: Duration) -> Result<LinkUdpSocket, String> {
+    debug_assert!(CONTROLLER_UDP_PORT_LAST <= MESH_SUNSHINE_PORT_LAST);
+    tokio::time::timeout(
+        timeout,
+        link.bind_udp_in_range(
+            CONTROLLER_UDP_PORT_FIRST,
+            CONTROLLER_UDP_PORT_LAST,
+            UDP_PER_PORT_BIND_TIMEOUT,
+        ),
+    )
+    .await
+    .map_err(|_| "mesh_unreachable: timed out binding Link UDP viewer socket".to_string())?
 }
 
 async fn resolve_peer_virtual_ip(
@@ -467,5 +498,43 @@ mod tests {
         let stalled =
             retry_dial::<(), _>(Duration::from_millis(10), |_| std::future::pending()).await;
         assert!(stalled.unwrap_err().contains("timed out"));
+    }
+
+    #[test]
+    fn controller_udp_port_range_is_allowlisted_and_disjoint_from_host_slots() {
+        assert!(CONTROLLER_UDP_PORT_FIRST >= MESH_SUNSHINE_PORT_FIRST);
+        assert!(CONTROLLER_UDP_PORT_LAST <= MESH_SUNSHINE_PORT_LAST);
+        assert!(
+            CONTROLLER_UDP_PORT_LAST - CONTROLLER_UDP_PORT_FIRST + 1 >= MAX_UDP_FLOWS as u16,
+            "controller UDP port sub-range must hold at least MAX_UDP_FLOWS concurrent flows"
+        );
+        for &slot in &crate::ports::STREAM_SLOTS {
+            assert!(
+                slot < CONTROLLER_UDP_PORT_FIRST || slot > CONTROLLER_UDP_PORT_LAST,
+                "host STREAM_SLOT {slot} overlaps controller UDP range {CONTROLLER_UDP_PORT_FIRST}..={CONTROLLER_UDP_PORT_LAST}"
+            );
+        }
+    }
+
+    #[test]
+    fn transient_udp_errors_include_windows_wsaeconnreset_and_exclude_fatal() {
+        use std::io::{Error, ErrorKind};
+        for kind in [
+            ErrorKind::ConnectionReset,
+            ErrorKind::ConnectionRefused,
+            ErrorKind::Interrupted,
+            ErrorKind::WouldBlock,
+            ErrorKind::TimedOut,
+        ] {
+            assert!(is_transient_udp_error(&Error::from(kind)));
+        }
+        for kind in [
+            ErrorKind::PermissionDenied,
+            ErrorKind::AddrNotAvailable,
+            ErrorKind::InvalidInput,
+            ErrorKind::BrokenPipe,
+        ] {
+            assert!(!is_transient_udp_error(&Error::from(kind)));
+        }
     }
 }

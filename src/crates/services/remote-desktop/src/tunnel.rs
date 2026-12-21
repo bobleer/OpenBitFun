@@ -126,6 +126,21 @@ impl Drop for PeerUdpRelay {
     }
 }
 
+/// Windows WinSock delivers `WSAECONNRESET` (10054) to UDP `recv`/`recv_from`
+/// whenever a previous datagram hit a closed loopback peer (e.g. after closing a
+/// file-transfer sub-window). Treat transient datagram errors as non-fatal so the
+/// tunnel keeps serving active flows.
+pub(crate) fn is_transient_udp_error(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::ConnectionRefused
+            | std::io::ErrorKind::Interrupted
+            | std::io::ErrorKind::WouldBlock
+            | std::io::ErrorKind::TimedOut
+    )
+}
+
 /// Exposes one loopback UDP port on the controlled host (RustDesk native KCP) over an
 /// OpenBitFun Link virtual UDP port (`LinkUdpSocket`), isolating each controller virtual
 /// UDP flow onto its own loopback socket so concurrent desktop + file-transfer KCP streams
@@ -168,9 +183,16 @@ impl HostViewerUdpTunnel {
                         });
                     }
                     res = link_udp.recv_from(&mut buf) => {
-                        let Ok((size, remote_addr)) = res else {
-                            log::debug!("Host RustDesk Link UDP recv on {virtual_port} ended");
-                            break;
+                        let (size, remote_addr) = match res {
+                            Ok(v) => v,
+                            Err(err) if is_transient_udp_error(&err) => {
+                                log::debug!("Host RustDesk Link UDP transient recv error on {virtual_port}: {err}");
+                                continue;
+                            }
+                            Err(err) => {
+                                log::debug!("Host RustDesk Link UDP recv on {virtual_port} ended: {err}");
+                                break;
+                            }
                         };
                         let now_ms = started.elapsed().as_millis() as u64;
                         if let Some(relay) = peers.get(&remote_addr) {
@@ -227,13 +249,26 @@ impl HostViewerUdpTunnel {
                                         }
                                     }
                                     res = reply_local.recv(&mut reply_buf) => {
-                                        let Ok(n) = res else { break };
+                                        let n = match res {
+                                            Ok(n) => n,
+                                            Err(err) if is_transient_udp_error(&err) => {
+                                                log::debug!("Host RustDesk loopback UDP transient recv error: {err}");
+                                                continue;
+                                            }
+                                            Err(err) => {
+                                                log::debug!("Host RustDesk loopback UDP recv ended: {err}");
+                                                break;
+                                            }
+                                        };
                                         reply_seen.store(
                                             started.elapsed().as_millis() as u64,
                                             Ordering::Relaxed,
                                         );
-                                        if reply_mesh.send_to(&reply_buf[..n], remote_addr).await.is_err() {
-                                            break;
+                                        if let Err(err) = reply_mesh.send_to(&reply_buf[..n], remote_addr).await {
+                                            if !is_transient_udp_error(&err) {
+                                                log::debug!("Host RustDesk Link UDP send_to {remote_addr} ended: {err}");
+                                                break;
+                                            }
                                         }
                                     }
                                 }

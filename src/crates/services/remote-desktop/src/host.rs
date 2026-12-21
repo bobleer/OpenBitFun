@@ -584,25 +584,41 @@ impl RemoteDesktopHostManager {
         let local_target_port = if request.host_viewer {
             primary_port
         } else {
-            rustdesk_udp_local_port.ok_or_else(|| {
-                "rustdesk_udp_unavailable: sidecar binary does not expose KCP UDP port; reinstall remote desktop runtime".to_string()
-            })?
+            match rustdesk_udp_local_port {
+                Some(p) => p,
+                None => {
+                    drop(stdin);
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Err(
+                        "rustdesk_udp_unavailable: sidecar binary does not expose KCP UDP port; reinstall remote desktop runtime"
+                            .to_string(),
+                    );
+                }
+            }
         };
 
         let link = link_provider.and_then(|p| p.link());
         let (tunnel, exposed_port, route_tier) = if let Some(link) = link {
-            let tunnel = if request.host_viewer {
-                HostTunnel::Tcp(
-                    HostViewerTcpTunnel::start(Arc::clone(&link), virtual_port, local_target_port)
-                        .await
-                        .map_err(|e| format!("link_tunnel_failed: {e}"))?,
-                )
+            let tunnel_res = if request.host_viewer {
+                HostViewerTcpTunnel::start(Arc::clone(&link), virtual_port, local_target_port)
+                    .await
+                    .map(HostTunnel::Tcp)
+                    .map_err(|e| format!("link_tunnel_failed: {e}"))
             } else {
-                HostTunnel::Udp(
-                    HostViewerUdpTunnel::start(Arc::clone(&link), virtual_port, local_target_port)
-                        .await
-                        .map_err(|e| format!("link_udp_tunnel_failed: {e}"))?,
-                )
+                HostViewerUdpTunnel::start(Arc::clone(&link), virtual_port, local_target_port)
+                    .await
+                    .map(HostTunnel::Udp)
+                    .map_err(|e| format!("link_udp_tunnel_failed: {e}"))
+            };
+            let tunnel = match tunnel_res {
+                Ok(t) => t,
+                Err(err) => {
+                    drop(stdin);
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Err(err);
+                }
             };
             let route = match request.controller_device_id.as_deref() {
                 Some(dev_id) => link.peer_route(dev_id),
@@ -713,7 +729,7 @@ impl RemoteDesktopHostManager {
             mobile_clipboard_limits: None,
             supports_virtual_display: false,
             supports_privacy_screen: false,
-            supports_link_udp: false,
+            supports_link_udp: true,
             displays: Vec::new(),
             active_sessions: 1,
             engine: "rustdesk".to_string(),
