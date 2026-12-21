@@ -26,7 +26,7 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::binaries::find_rustdesk_client;
-use crate::viewer_tunnel::ViewerTunnel;
+use crate::viewer_tunnel::{ViewerTunnel, ViewerUdpTunnel};
 
 /// Callback invoked when a native RustDesk viewer window exits on its own (e.g. user closed the OS window).
 /// Arguments: `(viewer_id, session_id, target_device_id)`.
@@ -147,7 +147,8 @@ impl RemoteDesktopViewerManager {
             })?;
 
             let (tunnel, local_rd_port) = if let Some(link) = link {
-                let t = ViewerTunnel::open(link, target_device_id.clone(), remote_rd_port).await?;
+                let t =
+                    ViewerUdpTunnel::open(link, target_device_id.clone(), remote_rd_port).await?;
                 let p = t.port();
                 (Some(t), p)
             } else {
@@ -155,13 +156,15 @@ impl RemoteDesktopViewerManager {
             };
 
             let title = resolve_window_title(target_device_name, locale, window_title);
+            let peer_key = stable_peer_key(&target_device_id);
             let mut cmd = create_tokio_command(&client_bin.executable);
             cmd.arg("--openbitfun-session")
                 .current_dir(&client_bin.work_dir)
                 .env("OPENBITFUN_RUSTDESK_SESSION", "1")
                 .env("OPENBITFUN_RUSTDESK_WATCH_STDIN", "1")
+                .env("OPENBITFUN_RUSTDESK_CONNECT", &peer_key)
                 .env(
-                    "OPENBITFUN_RUSTDESK_CONNECT",
+                    "OPENBITFUN_RUSTDESK_KCP_ADDR",
                     format!("127.0.0.1:{local_rd_port}"),
                 )
                 .env("OPENBITFUN_RUSTDESK_PASSWORD", rd_password)
@@ -365,6 +368,29 @@ impl RemoteDesktopViewerManager {
     }
 }
 
+/// Stable, filesystem-safe peer identifier derived from `target_device_id` so
+/// RustDesk's persistent `PeerConfig` remembers per-device display/quality/codec
+/// preferences across sessions on Windows, macOS, and Linux.
+fn stable_peer_key(target_device_id: &str) -> String {
+    let cleaned: String = target_device_id
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(60)
+        .collect();
+    if cleaned.is_empty() {
+        "obf-local".to_string()
+    } else {
+        format!("obf-{cleaned}")
+    }
+}
+
 fn resolve_window_title(
     target_device_name: &str,
     locale: Option<&str>,
@@ -434,7 +460,14 @@ fn format_stderr_tail(tail: &Arc<StdMutex<VecDeque<String>>>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_window_title;
+    use super::{resolve_window_title, stable_peer_key};
+
+    #[test]
+    fn stable_peer_key_is_filesystem_safe_and_deterministic() {
+        assert_eq!(stable_peer_key("dev_abc-123"), "obf-dev_abc-123");
+        assert_eq!(stable_peer_key("127.0.0.1:48011"), "obf-127_0_0_1_48011");
+        assert_eq!(stable_peer_key("   "), "obf-local");
+    }
 
     #[test]
     fn resolve_window_title_prefers_explicit_and_falls_back_by_locale() {

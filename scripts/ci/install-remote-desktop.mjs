@@ -32,39 +32,39 @@ import { downloadAsset } from './download-asset.mjs';
 import { RUSTDESK_NOTICES, rustdeskBinaryName } from '../remote-desktop-package.mjs';
 
 export const RUSTDESK_REPO = 'bobleer/rustdesk';
-export const RUSTDESK_VERSION = 'v1.5.5-obf.6';
+export const RUSTDESK_VERSION = 'v1.5.5-obf.7';
 
 // Pinned 64-hex SHA-256 digests from the `bobleer/rustdesk` `openbitfun-sidecar.yml`
-// release workflow (`SHA256SUMS.txt` for `v1.5.5-obf.6`).
+// release workflow (`SHA256SUMS.txt` for `v1.5.5-obf.7`).
 export const RUSTDESK_ASSETS = {
   'darwin-arm64': {
     asset: 'openbitfun-rustdesk-darwin-arm64.tar.gz',
-    sha256: '29982390448e582d609a0fba2ec1f06d054779c626d82e4951d805c5cf5c7505',
+    sha256: '5a122b6b5b93f88f0ebc2f0da9a93fc8ac249d3dc3729bf7615fb2a3ee9ce293',
     kind: 'tar.gz',
   },
   'darwin-x64': {
     asset: 'openbitfun-rustdesk-darwin-x64.tar.gz',
-    sha256: 'fddc74653c18342715d03a9f293fb1948d7affa710dcfa2bd4edb598728b5cef',
+    sha256: '48888b9911f5e83b85f71446c2b13454751d1eb5de99624f543785c3590a56ce',
     kind: 'tar.gz',
   },
   'win32-x64': {
     asset: 'openbitfun-rustdesk-win32-x64.zip',
-    sha256: '038414ba532c1591a7b3b32bc7278b0a0ec1b977f4ee48c5cba52449e541e548',
+    sha256: '4e0e945ab16a2c55588f9444e90b09a2bb1431bf9759b555e16356c63db2573d',
     kind: 'zip',
   },
   'win32-arm64': {
     asset: 'openbitfun-rustdesk-win32-arm64.zip',
-    sha256: 'b67f45a1fb7b72d2397ca8c4b7feef828ea08095b7f08bf29e270d5a704f3197',
+    sha256: '18755997c917c99313b479466c84dedfacbe21dde5a6866dd75be527fe70ecac',
     kind: 'zip',
   },
   'linux-x64': {
     asset: 'openbitfun-rustdesk-linux-x64.tar.gz',
-    sha256: '0e920a4ed7d85d481efc71f1ee975ef8f3a25e2df2b50beb4c14488fec23fd12',
+    sha256: '6ed5524469179a6e9fdb3c4f81efdce4e405e6e33c3bcf3d4b72a7aa3a252ee2',
     kind: 'tar.gz',
   },
   'linux-arm64': {
     asset: 'openbitfun-rustdesk-linux-arm64.tar.gz',
-    sha256: 'b97cabef6144594e57729da3a69e582295f9f391590b9c6058c86b6dede1bb5b',
+    sha256: 'd3f49fe0e54207ef46264757a7e835802ec78a9ce182edb997b44bce70cc138b',
     kind: 'tar.gz',
   },
 };
